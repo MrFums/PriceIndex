@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -1143,6 +1144,8 @@ namespace PriceIndex
             }
         }
 
+        public static readonly MongoID GpId = new MongoID("5d235b4d86f7742e017bc88a");
+
         public static string Money(double amount)
         {
             return Math.Round(amount).FormatSeparate();
@@ -1155,8 +1158,86 @@ namespace PriceIndex
                 return "$" + number;
             if (currency == CurrencyUtil.EURO_ID)
                 return "€" + number;
+            if (currency == GpId)
+                return number + " GP";
             return number + " ₽";
         }
+
+        public static MongoID DisplayId => Plugin.DisplayCurrency.Value switch
+        {
+            DisplayCurrency.Dollars => CurrencyUtil.DOLLAR_ID,
+            DisplayCurrency.Euros => CurrencyUtil.EURO_ID,
+            DisplayCurrency.Gp => GpId,
+            _ => CurrencyUtil.ROUBLE_ID
+        };
+
+        // A rouble amount in the currency the player asked to see.
+        public static string FromRoubles(double roubles, bool compact)
+        {
+            DisplayCurrency currency = Plugin.DisplayCurrency.Value;
+            double amount = currency == DisplayCurrency.Roubles ? roubles : roubles / RoublesPer(currency);
+            if (double.IsNaN(amount) || double.IsInfinity(amount))
+                amount = 0;
+            return compact ? Compact(currency, amount) : Money(amount, DisplayId);
+        }
+
+        public static string Compact(double roubles) => FromRoubles(roubles, true);
+
+        private static string Compact(DisplayCurrency currency, double amount)
+        {
+            if (amount <= 0)
+                return "";
+            string text = amount < 1000
+                ? Math.Round(amount).ToString("0", CultureInfo.InvariantCulture)
+                : amount < 10000
+                    ? (amount / 1000).ToString("0.#", CultureInfo.InvariantCulture) + "k"
+                    : amount < 1000000
+                        ? Math.Round(amount / 1000).ToString("0", CultureInfo.InvariantCulture) + "k"
+                        : (amount / 1000000).ToString("0.#", CultureInfo.InvariantCulture) + "M";
+            return currency switch
+            {
+                DisplayCurrency.Dollars => "$" + text,
+                DisplayCurrency.Euros => "€" + text,
+                DisplayCurrency.Gp => text + " GP",
+                _ => text + " ₽"
+            };
+        }
+
+        private static double RoublesPer(DisplayCurrency currency)
+        {
+            MongoID id = currency switch
+            {
+                DisplayCurrency.Dollars => CurrencyUtil.DOLLAR_ID,
+                DisplayCurrency.Euros => CurrencyUtil.EURO_ID,
+                _ => GpId
+            };
+            var traders = Session?.Traders;
+            if (traders != null)
+            {
+                foreach (Trader trader in traders)
+                {
+                    if (trader?._supplyData?.CurrencyCourses != null
+                        && trader._supplyData.CurrencyCourses.TryGetValue(id.ToString(), out double rate)
+                        && Accept(currency, rate))
+                        return rate;
+                }
+            }
+
+            return currency switch
+            {
+                DisplayCurrency.Dollars => 150d,
+                DisplayCurrency.Euros => 160d,
+                _ => 38000d
+            };
+        }
+
+        private static bool Accept(DisplayCurrency currency, double rate) => currency switch
+        {
+            DisplayCurrency.Dollars => rate is >= 40d and <= 400d,
+            DisplayCurrency.Euros => rate is >= 40d and <= 450d,
+            DisplayCurrency.Gp => rate is >= 5000d and <= 120000d,
+            _ => rate > 1d
+        };
     }
 
     internal static class Redraw
@@ -1371,11 +1452,11 @@ namespace PriceIndex
                     info.FleaBanned = block != null;
                     if (info.FleaLocked)
                         info.FleaName = "Flea market (locked)";
-                    info.FleaValue = Amount(each, total, count, null) + info.PerSlot(total, null);
-                    info.FleaText = Amount(each, total, count, CurrencyUtil.ROUBLE_ID) + info.PerSlot(total, CurrencyUtil.ROUBLE_ID);
-                    fleaTip.Append("Sells for about ").Append(Prices.Money(total, CurrencyUtil.ROUBLE_ID));
+                    info.FleaValue = Prices.FromRoubles(each, false) + (count > 1 ? " each (" + Prices.FromRoubles(total, false) + ")" : "") + info.PerSlotShown(total);
+                    info.FleaText = info.FleaValue;
+                    fleaTip.Append("Sells for about ").Append(Prices.FromRoubles(total, false));
                     if (count > 1)
-                        fleaTip.Append(" (").Append(Prices.Money(each, CurrencyUtil.ROUBLE_ID)).Append(" each)");
+                        fleaTip.Append(" (").Append(Prices.FromRoubles(each, false)).Append(" each)");
                     fleaTip.Append(exact ? ".\nPrice from Better Flea." : ".\nPrice from the base game.");
 
                     if (info.FleaLocked)
@@ -1422,21 +1503,30 @@ namespace PriceIndex
                 info.TraderName = best.Trader.LocalizedName;
                 info.TraderCurrency = best.Currency;
                 info.TraderRoubles = roubles;
-                info.TraderValue = Amount(traderEach, traderTotal, count, null) + info.PerSlot(traderTotal, null);
-                info.TraderText = Amount(traderEach, traderTotal, count, best.Currency) + info.PerSlot(traderTotal, best.Currency);
-                traderTip.Append(best.Trader.LocalizedName).Append(" pays the most: ").Append(Prices.Money(traderTotal, best.Currency));
-                if (best.Currency != CurrencyUtil.ROUBLE_ID)
-                    traderTip.Append(" (").Append(Prices.Money(roubles, CurrencyUtil.ROUBLE_ID)).Append(')');
-                if (count > 1)
-                    traderTip.Append(", ").Append(Prices.Money(traderEach, best.Currency)).Append(" each");
+                if (Plugin.DisplayCurrency.Value == DisplayCurrency.Roubles)
+                {
+                    info.TraderValue = Amount(traderEach, traderTotal, count, best.Currency) + info.PerSlot(traderTotal, best.Currency);
+                    info.TraderText = info.TraderValue;
+                    traderTip.Append(best.Trader.LocalizedName).Append(" pays the most: ").Append(Prices.Money(traderTotal, best.Currency));
+                    if (count > 1)
+                        traderTip.Append(", ").Append(Prices.Money(traderEach, best.Currency)).Append(" each");
+                }
+                else
+                {
+                    info.TraderValue = Prices.FromRoubles(roubles / Math.Max(1, count), false) + (count > 1 ? " each (" + Prices.FromRoubles(roubles, false) + ")" : "") + info.PerSlotShown(roubles);
+                    info.TraderText = info.TraderValue;
+                    traderTip.Append(best.Trader.LocalizedName).Append(" pays the most: ").Append(Prices.FromRoubles(roubles, false));
+                    if (count > 1)
+                        traderTip.Append(", ").Append(Prices.FromRoubles(roubles / Math.Max(1, count), false)).Append(" each");
+                }
                 traderTip.Append('.');
 
                 if (info.FleaKeep > 0)
                 {
                     double gap = Math.Abs(info.FleaKeep - roubles);
                     traderTip.Append('\n').Append(info.FleaKeep > roubles
-                        ? "The Flea Market gets you " + Prices.Money(gap, CurrencyUtil.ROUBLE_ID) + " more after its fee."
-                        : best.Trader.LocalizedName + " gets you " + Prices.Money(gap, CurrencyUtil.ROUBLE_ID) + " more than the Flea Market after its fee.");
+                        ? "The Flea Market gets you " + Prices.FromRoubles(gap, false) + " more after its fee."
+                        : best.Trader.LocalizedName + " gets you " + Prices.FromRoubles(gap, false) + " more than the Flea Market after its fee.");
                 }
             }
             else if (loading)
@@ -1510,6 +1600,13 @@ namespace PriceIndex
         {
             EOwnerType? owner = item.Owner?.OwnerType;
             return owner == EOwnerType.Trader || owner == EOwnerType.RagFair || item.StackObjectsCount > item.StackMaxSize;
+        }
+
+        private string PerSlotShown(double roubles)
+        {
+            if (!Plugin.PerSlot.Value || Slots <= 1)
+                return string.Empty;
+            return "  ·  " + Prices.FromRoubles(roubles / Slots, false) + "/slot";
         }
 
         private string PerSlot(double total, MongoID? currency)

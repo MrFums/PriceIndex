@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Text;
 using EFT;
@@ -112,13 +111,14 @@ namespace PriceIndex
                 Waiting.Add(panel);
 
             Color32? tint = Tiers.ForText(info);
-            ItemAttribute trader = Row(PriceRow.Trader, info.TraderName, Tiers.Wrap(info.TraderValue, tint), info.TraderTip, info.TraderCurrency);
+            MongoID traderCurrency = Plugin.DisplayCurrency.Value == DisplayCurrency.Roubles ? info.TraderCurrency : Prices.DisplayId;
+            ItemAttribute trader = Row(PriceRow.Trader, info.TraderName, Tiers.Wrap(info.TraderValue, tint), info.TraderTip, traderCurrency);
             if (!Prices.FleaShown)
                 return new[] { trader };
 
             return new[]
             {
-                Row(PriceRow.Flea, info.FleaName, Tiers.Wrap(info.FleaValue, tint), info.FleaTip, CurrencyUtil.ROUBLE_ID),
+                Row(PriceRow.Flea, info.FleaName, Tiers.Wrap(info.FleaValue, tint), info.FleaTip, Prices.DisplayId),
                 trader
             };
         }
@@ -408,7 +408,7 @@ namespace PriceIndex
                 return head;
 
             string value = Tiers.TextOn && tint != null ? Tiers.Hexcode(tint.Value) : Value;
-            return head + "\n" + Colour(Label, "Worth  ") + Colour(value, Prices.Money(worth.Value, CurrencyUtil.ROUBLE_ID));
+            return head + "\n" + Colour(Label, "Worth  ") + Colour(value, Prices.FromRoubles(worth.Value, false));
         }
 
         private static string Head(Color32? tint)
@@ -736,18 +736,7 @@ namespace PriceIndex
             if (roubles != null && Plugin.Stacks.Value == StackPrice.Single)
                 roubles /= info.Count;
 
-            return roubles > 0 ? Short(roubles.Value) : null;
-        }
-
-        private static string Short(double roubles)
-        {
-            if (roubles < 1000)
-                return "<1k";
-            if (roubles < 10000)
-                return (roubles / 1000).ToString("0.#", CultureInfo.InvariantCulture) + "k";
-            if (roubles < 1000000)
-                return Math.Round(roubles / 1000).ToString("0") + "k";
-            return (roubles / 1000000).ToString("0.#", CultureInfo.InvariantCulture) + "M";
+            return roubles > 0 ? Prices.Compact(roubles.Value) : null;
         }
 
         private static Placement Create(ItemView cell)
