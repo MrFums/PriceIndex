@@ -1,5 +1,10 @@
 ﻿# Changelog
 
+## 1.4.0
+
+- New **Display currency** in F12: Roubles (default), Dollars, Euros, or GP. Tags, the hover tooltip, the inspect window and money stacks convert from the rouble price. Colours stay in roubles.
+- Roubles show the sign: `4.5k ₽`, `12k ₽`, `500 ₽`. Dollars and euros lead with the sign: `$4.5k`, `$500`, `€4.5k`, `€500`. GP follows the number: `40 GP`, `4.5k GP`.
+
 ## 1.3.1
 
 - Scrolling the stash is smoother. Each item's price is worked out once and kept until its price, its condition or your traders change.

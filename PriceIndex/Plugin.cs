@@ -36,6 +36,14 @@ namespace PriceIndex
         Stack
     }
 
+    public enum DisplayCurrency
+    {
+        Roubles,
+        Dollars,
+        Euros,
+        Gp
+    }
+
     [Flags]
     public enum ShowIn
     {
@@ -99,7 +107,7 @@ namespace PriceIndex
     {
         public const string Guid = "com.fums.priceindex";
         public const string Name = "Fums-PriceIndex";
-        public const string Version = "1.3.1";
+        public const string Version = "1.4.0";
 
         internal static ManualLogSource Log;
 
@@ -119,6 +127,7 @@ namespace PriceIndex
         internal static ConfigEntry<int> TagSize;
         internal static ConfigEntry<IconPosition> IconPosition;
         internal static ConfigEntry<bool> IncludeFence;
+        internal static ConfigEntry<PriceIndex.DisplayCurrency> DisplayCurrency;
         internal static ConfigEntry<bool> ShowFlea;
         internal static ConfigEntry<bool> PerSlot;
         internal static ConfigEntry<ShowIn> ColoursIn;
@@ -211,6 +220,8 @@ namespace PriceIndex
                 + "Takes effect the next time a tooltip or window opens.");
             IncludeFence = Config.Bind("2. General", "Include Fence", true,
                 "Count Fence when looking for the trader who pays the most.");
+            DisplayCurrency = Config.Bind("2. General", "Display currency", PriceIndex.DisplayCurrency.Roubles,
+                "Roubles, dollars, euros, or GP. Tags, tooltips and the inspect window convert from the rouble price. Colours stay in roubles.");
             ShowFlea = Config.Bind("2. General", "Flea prices", true,
                 "Show flea market prices. Untick to hide the flea market everywhere: no flea line in the hover tooltip "
                 + "or inspect window, prices on items show the best trader's price, colours use the trader's price "
