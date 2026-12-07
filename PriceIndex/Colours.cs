@@ -42,30 +42,16 @@ namespace PriceIndex
         };
         private static bool _dirty = true;
 
-        public static Color32 Blocked
-        {
-            get
-            {
-                Color picked = Plugin.ColourBlocked.Value;
-                return new Color32((byte)Mathf.RoundToInt(picked.r * 255f), (byte)Mathf.RoundToInt(picked.g * 255f), (byte)Mathf.RoundToInt(picked.b * 255f), 0xff);
-            }
-        }
+        public static Color32 Blocked => Plugin.ColourBlocked.Value;
 
-        public static Color32 Banned
-        {
-            get
-            {
-                Color picked = Plugin.BannedColour.Value;
-                return new Color32((byte)Mathf.RoundToInt(picked.r * 255f), (byte)Mathf.RoundToInt(picked.g * 255f), (byte)Mathf.RoundToInt(picked.b * 255f), 0xff);
-            }
-        }
+        public static Color32 Banned => Plugin.BannedColour.Value;
 
         public static ColourCategory KindOf(Item item)
         {
-            if (item is Money)
+            if (item.TryCast<Money>() != null)
                 return ColourCategory.Money;
 
-            string id = item.TemplateId.ToString();
+            string id = item.StringTemplateId;
             if (Kinds.TryGetValue(id, out ColourCategory kind))
                 return kind;
 
@@ -88,7 +74,8 @@ namespace PriceIndex
 
         private static bool HoldsOnlyKeys(ItemTemplate template)
         {
-            if (!(template is CompoundItemTemplate compound) || compound.Slots == null || compound.Slots.Length == 0)
+            CompoundItemTemplate compound = template.TryCast<CompoundItemTemplate>();
+            if (compound == null || compound.Slots == null || compound.Slots.Length == 0)
                 return false;
 
             var templates = Singleton<ItemFactory>.Instance?.ItemTemplates;
@@ -125,7 +112,7 @@ namespace PriceIndex
         {
             if (!Plugin.ColourEnabled.Value || !Plugin.HighlightBanned.Value || !Prices.FleaShown || !Coloured(KindOf(item)) || !Prices.IsFleaBanned(item))
                 return false;
-            return !(item is Ammo && ItemBackgroundOn && Plugin.ColourBannedAmmo.Value);
+            return !(item.TryCast<Ammo>() != null && ItemBackgroundOn && Plugin.ColourBannedAmmo.Value);
         }
 
         public static void Invalidate()
@@ -186,7 +173,7 @@ namespace PriceIndex
 
         public static string Hexcode(Color32 colour)
         {
-            return "#" + ColorUtility.ToHtmlStringRGB(colour);
+            return Hex.Of(colour);
         }
 
         public static string Wrap(string text, Color32? colour)
@@ -217,14 +204,14 @@ namespace PriceIndex
         public static Color32 Panel(Color32 colour)
         {
             float strength = Plugin.ColourStrength.Value / 100f;
-            return new Color32((byte)(colour.r * strength), (byte)(colour.g * strength), (byte)(colour.b * strength), 0xff);
+            return Il2Cpp.Rgba((byte)(colour.r * strength), (byte)(colour.g * strength), (byte)(colour.b * strength), 0xff);
         }
 
         public static Color32 Backing(Color32 colour)
         {
             Color32 result = colour;
             for (int i = 0; i < 12 && Luminance(result) > 0.18f; i++)
-                result = new Color32((byte)(result.r * 0.88f), (byte)(result.g * 0.88f), (byte)(result.b * 0.88f), 0xff);
+                result = Il2Cpp.Rgba((byte)(result.r * 0.88f), (byte)(result.g * 0.88f), (byte)(result.b * 0.88f), 0xff);
             return result;
         }
 
@@ -236,7 +223,7 @@ namespace PriceIndex
         private static float Linear(byte channel)
         {
             float value = channel / 255f;
-            return value <= 0.04045f ? value / 12.92f : Mathf.Pow((value + 0.055f) / 1.055f, 2.4f);
+            return value <= 0.04045f ? value / 12.92f : (float)Math.Pow((value + 0.055f) / 1.055f, 2.4f);
         }
 
         private static Color32? For(PriceInfo info)
@@ -308,8 +295,7 @@ namespace PriceIndex
             {
                 if (i >= Always && !Plugin.TierOn[i].Value)
                     continue;
-                Color picked = Plugin.TierColour[i].Value;
-                Built.Add(new Tier { Min = Math.Max(0, Plugin.TierMin[i].Value), Colour = new Color32((byte)Mathf.RoundToInt(picked.r * 255f), (byte)Mathf.RoundToInt(picked.g * 255f), (byte)Mathf.RoundToInt(picked.b * 255f), 0xff) });
+                Built.Add(new Tier { Min = Math.Max(0, Plugin.TierMin[i].Value), Colour = Plugin.TierColour[i].Value });
             }
 
             Built.Sort((a, b) => a.Min.CompareTo(b.Min));

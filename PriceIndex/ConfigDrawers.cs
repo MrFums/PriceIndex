@@ -59,14 +59,15 @@ namespace PriceIndex
 
         public static void Draw(ConfigEntryBase entryBase)
         {
-            var entry = (ConfigEntry<Color>)entryBase;
-            Color colour = entry.Value;
+            var entry = (ConfigEntry<string>)entryBase;
+            if (!Hex.TryParse(entry.Value, out Color32 colour))
+                Hex.TryParse((string)entry.DefaultValue, out colour);
 
             GUILayout.BeginVertical();
             GUILayout.BeginHorizontal();
 
             Color previous = GUI.backgroundColor;
-            GUI.backgroundColor = new Color(colour.r, colour.g, colour.b, 1f);
+            GUI.backgroundColor = Il2Cpp.ToColor(colour);
             if (GUILayout.Button(GUIContent.none, Swatch, GUILayout.Width(70), GUILayout.Height(18)))
             {
                 if (!Open.Remove(entry))
@@ -74,19 +75,19 @@ namespace PriceIndex
             }
             GUI.backgroundColor = previous;
 
-            if (Typed.TryGetValue(entry, out string typing) && Parse(typing, out Color typed) && !Same(typed, colour))
+            if (Typed.TryGetValue(entry, out string typing) && Hex.TryParse(typing, out Color32 typed) && !Same(typed, colour))
             {
                 Typed.Remove(entry);
                 typing = null;
             }
 
-            string shown = typing ?? "#" + ColorUtility.ToHtmlStringRGB(colour);
+            string shown = typing ?? Hex.Of(colour);
             string edited = GUILayout.TextField(shown, 9, GUILayout.Width(80));
             if (edited != shown)
             {
                 Typed[entry] = edited;
-                if (Parse(edited, out Color parsed))
-                    entry.Value = parsed;
+                if (edited.Trim().TrimStart('#').Length == 6 && Hex.TryParse(edited, out Color32 parsed))
+                    entry.Value = Hex.Of(parsed);
             }
 
             GUILayout.FlexibleSpace();
@@ -94,50 +95,33 @@ namespace PriceIndex
 
             if (Open.Contains(entry))
             {
-                float r = Slider("R", colour.r);
-                float g = Slider("G", colour.g);
-                float b = Slider("B", colour.b);
+                byte r = Slider("R", colour.r);
+                byte g = Slider("G", colour.g);
+                byte b = Slider("B", colour.b);
                 if (r != colour.r || g != colour.g || b != colour.b)
                 {
                     Typed.Remove(entry);
-                    entry.Value = new Color(r, g, b, 1f);
+                    entry.Value = Hex.Of(Il2Cpp.Rgba(r, g, b, 0xff));
                 }
             }
 
             GUILayout.EndVertical();
         }
 
-        private static float Slider(string name, float value)
+        private static byte Slider(string name, byte value)
         {
             GUILayout.BeginHorizontal();
             GUILayout.Label(name, GUILayout.Width(16));
-            float result = GUILayout.HorizontalSlider(value, 0f, 1f, GUILayout.ExpandWidth(true));
-            GUILayout.Label(Mathf.RoundToInt(result * 255f).ToString(), GUILayout.Width(30));
+            float result = GUILayout.HorizontalSlider(value / 255f, 0f, 1f, GUILayout.ExpandWidth(true));
+            byte picked = (byte)Math.Round(Math.Clamp(result, 0f, 1f) * 255f);
+            GUILayout.Label(picked.ToString(), GUILayout.Width(30));
             GUILayout.EndHorizontal();
-            return result;
+            return picked;
         }
 
-        private static bool Parse(string text, out Color colour)
+        private static bool Same(Color32 a, Color32 b)
         {
-            colour = default;
-            if (string.IsNullOrEmpty(text))
-                return false;
-
-            text = text.Trim();
-            if (!text.StartsWith("#"))
-                text = "#" + text;
-            if (text.Length != 7 || !ColorUtility.TryParseHtmlString(text, out colour))
-                return false;
-
-            colour.a = 1f;
-            return true;
-        }
-
-        private static bool Same(Color a, Color b)
-        {
-            return Mathf.RoundToInt(a.r * 255f) == Mathf.RoundToInt(b.r * 255f)
-                   && Mathf.RoundToInt(a.g * 255f) == Mathf.RoundToInt(b.g * 255f)
-                   && Mathf.RoundToInt(a.b * 255f) == Mathf.RoundToInt(b.b * 255f);
+            return a.r == b.r && a.g == b.g && a.b == b.b;
         }
     }
 }

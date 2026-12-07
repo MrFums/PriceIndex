@@ -24,7 +24,9 @@ Price Index is made to be used with [Better Flea](https://github.com/MrFums/Bett
 The flea row's tooltip says which one you're looking at.
 
 ## Install
-SPT 4.1.x. Client only, nothing goes on the server. Extract the zip into your SPT folder. It puts the plugin in `BepInEx\plugins\PriceIndex`. Fika compatible, and not needed on a headless client.
+SPT 5.0. Client only, nothing goes on the server. Extract the zip into your SPT folder. It puts the plugin in `BepInEx\plugins\PriceIndex`. Not needed on a headless client. Not yet tested with Fika on SPT 5.0.
+
+For SPT 4.1, use the 4.1 release of Price Index.
 
 To remove it, delete that folder.
 

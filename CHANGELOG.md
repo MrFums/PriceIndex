@@ -1,5 +1,11 @@
 ﻿# Changelog
 
+## 1.3.1 for SPT 5.0
+
+- Built for SPT 5.0. Same features as 1.3.1 for SPT 4.1.
+- Colour settings are hex codes in the config file, such as `#4DA3FF`. Colours saved by the 4.1 version still load.
+- An item you're searching or examining gets its price within a quarter of a second of being revealed.
+
 ## 1.3.1
 
 - Scrolling the stash is smoother. Each item's price is worked out once and kept until its price, its condition or your traders change.

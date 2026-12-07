@@ -1,6 +1,7 @@
 # Build output
 bin/
 obj/
+out/
 dist/
 
 # Editor settings
@@ -12,3 +13,6 @@ dist/
 spt-path.txt
 Price Index Files/
 Assets/
+
+# Throwaway test used to check the IL2CPP port, never shipped
+Spike/

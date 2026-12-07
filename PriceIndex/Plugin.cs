@@ -1,8 +1,11 @@
 ﻿using System;
+using System.Globalization;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
+using Il2CppInterop.Runtime.Injection;
 using UnityEngine;
 
 namespace PriceIndex
@@ -93,15 +96,78 @@ namespace PriceIndex
         ColoursNoTags
     }
 
+    internal sealed class ColourSetting
+    {
+        public readonly ConfigEntry<string> Entry;
+        private readonly Color32 _fallback;
+        private readonly string _key;
+
+        public Color32 Value { get; private set; }
+
+        public ColourSetting(ConfigEntry<string> entry, string fallback)
+        {
+            Entry = entry;
+            _key = entry.Definition.Key;
+            Hex.TryParse(fallback, out _fallback);
+            Read();
+            entry.SettingChanged += (_, __) => Read();
+        }
+
+        private void Read()
+        {
+            if (Hex.TryParse(Entry.Value, out Color32 colour))
+            {
+                Value = colour;
+                return;
+            }
+
+            Plugin.Log.LogWarning($"\"{Entry.Value}\" isn't a colour for {_key}, using the default. Use a hex code such as #4da3ff.");
+            Value = _fallback;
+        }
+    }
+
+    internal static class Hex
+    {
+        public static bool TryParse(string text, out Color32 colour)
+        {
+            colour = default;
+            string hex = (text ?? string.Empty).Trim().TrimStart('#');
+            if (hex.Length != 6 && hex.Length != 8 || !uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint value))
+                return false;
+            if (hex.Length == 8)
+                value >>= 8;
+            colour = Il2Cpp.Rgba((byte)(value >> 16), (byte)(value >> 8), (byte)value, 0xff);
+            return true;
+        }
+
+        public static string Of(Color32 colour)
+        {
+            return "#" + colour.r.ToString("X2") + colour.g.ToString("X2") + colour.b.ToString("X2");
+        }
+    }
+
+    internal class Runner : MonoBehaviour
+    {
+        public Runner(IntPtr pointer) : base(pointer)
+        {
+        }
+
+        private void Update()
+        {
+            Plugin.Tick();
+        }
+    }
+
     [BepInPlugin(Guid, Name, Version)]
-    [BepInDependency("com.SPT.core", BepInDependency.DependencyFlags.HardDependency)]
-    public class Plugin : BaseUnityPlugin
+    [BepInDependency("com.sptushonka.core", BepInDependency.DependencyFlags.HardDependency)]
+    public class Plugin : BasePlugin
     {
         public const string Guid = "com.fums.priceindex";
         public const string Name = "Fums-PriceIndex";
         public const string Version = "1.3.1";
 
-        internal static ManualLogSource Log;
+        internal static new ManualLogSource Log;
+        internal static int Frame;
 
         private const string DisplaySection = "1. Display";
         private const string ColoursSection = "4. Colours";
@@ -124,7 +190,7 @@ namespace PriceIndex
         internal static ConfigEntry<ShowIn> ColoursIn;
         internal static ConfigEntry<int> RefreshSeconds;
         internal static ConfigEntry<ColourBy> ColourSource;
-        internal static ConfigEntry<Color> ColourBlocked;
+        internal static ColourSetting ColourBlocked;
         internal static ConfigEntry<bool> ColourEnabled;
         internal static ConfigEntry<NameColour> ColourNames;
         internal static ConfigEntry<PriceColour> ColourPrices;
@@ -135,34 +201,34 @@ namespace PriceIndex
         internal static ConfigEntry<bool> ColourFullMoney;
         internal static ConfigEntry<bool> ColourBannedAmmo;
         internal static ConfigEntry<bool> HighlightBanned;
-        internal static ConfigEntry<Color> BannedColour;
+        internal static ColourSetting BannedColour;
         internal static ConfigEntry<bool> ColourPerSlot;
         internal static ConfigEntry<ColourCategory> ColourCategories;
         internal static readonly ConfigEntry<int>[] TierMin = new ConfigEntry<int>[Tiers.Count];
-        internal static readonly ConfigEntry<Color>[] TierColour = new ConfigEntry<Color>[Tiers.Count];
+        internal static readonly ColourSetting[] TierColour = new ColourSetting[Tiers.Count];
         internal static readonly ConfigEntry<bool>[] TierOn = new ConfigEntry<bool>[Tiers.Count];
 
         private static readonly int[] TierMinDefaults = { 0, 20000, 50000, 100000, 250000, 500000, 1000000, 2000000 };
-        private static readonly Color[] TierColourDefaults =
+        private static readonly string[] TierColourDefaults =
         {
-            new Color32(0xb4, 0xba, 0xbd, 0xff),
-            new Color32(0x6f, 0xbf, 0x73, 0xff),
-            new Color32(0x4d, 0xa3, 0xff, 0xff),
-            new Color32(0xb0, 0x7c, 0xff, 0xff),
-            new Color32(0xff, 0xc2, 0x33, 0xff),
-            new Color32(0xff, 0x8a, 0x3d, 0xff),
-            new Color32(0xff, 0x4f, 0x81, 0xff),
-            new Color32(0x3d, 0xe0, 0xff, 0xff)
+            "#B4BABD",
+            "#6FBF73",
+            "#4DA3FF",
+            "#B07CFF",
+            "#FFC233",
+            "#FF8A3D",
+            "#FF4F81",
+            "#3DE0FF"
         };
 
         private const string WhereText = "Stash: out of raid (stash, traders, hideout). Raid: in a raid. "
                                          + "Tick both for everywhere, neither to turn it off.";
 
-        private bool _patched;
+        private static bool _patched;
 
-        private void Awake()
+        public override void Load()
         {
-            Log = Logger;
+            Log = base.Log;
             _instance = this;
 
             Presets = Config.Bind("0. Presets", "Preset", Preset.Default,
@@ -273,32 +339,32 @@ namespace PriceIndex
                     TierOn[i].SettingChanged += (_, __) => ColoursChanged();
                 }
 
-                TierColour[i] = Config.Bind(colours, $"Tier {i + 1} colour", TierColourDefaults[i],
+                TierColour[i] = new ColourSetting(Config.Bind(colours, $"Tier {i + 1} colour", TierColourDefaults[i],
                     Describe("The colour for this tier. Click the colour to open its sliders, or type a hex code such as #4da3ff.",
-                        87 - i * 3, drawer: ColourField.Draw));
+                        87 - i * 3, drawer: ColourField.Draw)), TierColourDefaults[i]);
                 TierMin[i] = Config.Bind(colours, $"Tier {i + 1} from (roubles)", TierMinDefaults[i],
                     Describe(i == 0
                             ? "Items worth at least this many roubles get tier 1's colour. Keep it at 0 so every item gets a colour. A stack counts as a whole."
                             : $"Items worth at least this many roubles get tier {i + 1}'s colour instead of tier {i}'s. A stack counts as a whole.",
                         86 - i * 3));
                 TierMin[i].SettingChanged += (_, __) => ColoursChanged();
-                TierColour[i].SettingChanged += (_, __) => ColoursChanged();
+                TierColour[i].Entry.SettingChanged += (_, __) => ColoursChanged();
             }
 
-            ColourBlocked = Config.Bind(colours, "Unsellable colour", (Color)new Color32(0xb4, 0x87, 0x87, 0xff),
+            ColourBlocked = new ColourSetting(Config.Bind(colours, "Unsellable colour", "#B48787",
                 Describe("The colour for an item that can't be sold. With Flea: the flea has banned it. With Trader: no trader buys it. "
-                         + "With Most: the flea has banned it and no trader buys it either.", 60, drawer: ColourField.Draw));
-            ColourBlocked.SettingChanged += (_, __) => ColoursChanged();
+                         + "With Most: the flea has banned it and no trader buys it either.", 60, drawer: ColourField.Draw)), "#B48787");
+            ColourBlocked.Entry.SettingChanged += (_, __) => ColoursChanged();
 
             HighlightBanned = Config.Bind(colours, "Highlight flea-banned items", true,
                 Describe("Give items the flea has banned a background of their own colour, instead of a colour from the trader's price. "
                          + "Needs Colours ticked. Only real bans count, not items locked by flea level or found in raid. "
                          + "With Colour item names on, the name uses this colour too. "
                          + "Banned ammo keeps its tier colour while Colour banned ammo by flea price is on.", 59));
-            BannedColour = Config.Bind(colours, "Flea-banned colour", (Color)new Color32(0xff, 0x00, 0x00, 0xff),
-                Describe("The background colour for items the flea has banned.", 58, drawer: ColourField.Draw));
+            BannedColour = new ColourSetting(Config.Bind(colours, "Flea-banned colour", "#FF0000",
+                Describe("The background colour for items the flea has banned.", 58, drawer: ColourField.Draw)), "#FF0000");
             HighlightBanned.SettingChanged += (_, __) => ColoursChanged();
-            BannedColour.SettingChanged += (_, __) => ColoursChanged();
+            BannedColour.Entry.SettingChanged += (_, __) => ColoursChanged();
 
             ColourEnabled.SettingChanged += (_, __) => ColoursChanged();
             ColourNames.SettingChanged += (_, __) => ColoursChanged();
@@ -316,6 +382,9 @@ namespace PriceIndex
             var harmony = new Harmony(Guid);
             try
             {
+                ClassInjector.RegisterTypeInIl2Cpp<Runner>();
+                ClassInjector.RegisterTypeInIl2Cpp<CellTint>();
+                ClassInjector.RegisterTypeInIl2Cpp<Placement>();
                 InspectPatches.Apply(harmony);
                 TooltipPatches.Apply(harmony);
                 IconPatches.Apply(harmony);
@@ -324,7 +393,7 @@ namespace PriceIndex
             catch (Exception e)
             {
                 harmony.UnpatchSelf();
-                Logger.LogError($"{Name} {Version} could not patch the game, nothing will be shown: {e}");
+                Log.LogError($"{Name} {Version} could not patch the game, nothing will be shown: {e}");
                 return;
             }
 
@@ -333,7 +402,8 @@ namespace PriceIndex
             IconPosition.SettingChanged += (_, __) => RedrawItems();
             IconIn.SettingChanged += (_, __) => RedrawItems();
             Config.SettingChanged += (_, __) => PriceInfo.Forget();
-            Logger.LogInfo($"{Name} {Version} loaded.");
+            AddComponent<Runner>();
+            Log.LogInfo($"{Name} {Version} loaded.");
         }
 
         private static ConfigDescription Describe(string text, int order, AcceptableValueBase range = null, Action<ConfigEntryBase> drawer = null)
@@ -341,13 +411,13 @@ namespace PriceIndex
             return new ConfigDescription(text, range, new ConfigurationManagerAttributes { Order = order, CustomDrawer = drawer });
         }
 
-        private void ColoursChanged()
+        private static void ColoursChanged()
         {
             Tiers.Invalidate();
             RedrawItems();
         }
 
-        private void RedrawItems()
+        private static void RedrawItems()
         {
             if (_patched && !_applying)
                 IconPatches.RedrawAll();
@@ -401,11 +471,13 @@ namespace PriceIndex
             }
 
             config.Save();
-            _instance.ColoursChanged();
+            ColoursChanged();
         }
 
-        private void Update()
+        internal static void Tick()
         {
+            Frame++;
+            MainThread.Pump();
             if (!_patched)
                 return;
 
