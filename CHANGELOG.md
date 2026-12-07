@@ -1,5 +1,12 @@
 ﻿# Changelog
 
+## Unreleased
+
+- New **Display currency** in F12: Roubles (the default), Dollars or Euros. Every price Price Index shows uses it: flea and trader prices, prices on items, the hover tooltip, the inspect window, the worth of money stacks and the "gets you more" lines. Dollars and euros use the traders' exchange rate, the same one the server and the flea value money at. A trader who pays in that currency, such as Peacekeeper with Dollars, shows exactly what they pay. Colours still use the price in roubles, so changing the currency never changes an item's colour. Prices show in roubles until a trader's prices have loaded. Thanks to mattpsvreis for the idea (PR #5).
+- Dollar and euro prices on items show their sign in front, with whole numbers below 1,000: `$98`, `$1.2k`, `$16k`, `€92`. Anything under 1 shows as `<$1` or `<€1`.
+- New **Show ₽ on tags** (off by default): rouble prices on items get the sign after the number, `12k ₽`, like the game and the tooltip.
+- New **Exact prices on tags** (off by default): prices on items show the full number, `12 345`, `$1 234` or `12 345 ₽`, instead of `12k`. A price too long for a small item gets smaller text so it still fits.
+
 ## 1.3.1 for SPT 5.0
 
 - Built for SPT 5.0. Same features as 1.3.1 for SPT 4.1.

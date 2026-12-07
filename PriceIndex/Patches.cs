@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Text;
 using EFT;
@@ -108,7 +107,7 @@ namespace PriceIndex
 
             return new[]
             {
-                Row(FleaId, info.FleaName, Tiers.Wrap(info.FleaValue, tint), info.FleaTip, Currency.Rouble),
+                Row(FleaId, info.FleaName, Tiers.Wrap(info.FleaValue, tint), info.FleaTip, info.FleaCurrency),
                 trader
             };
         }
@@ -395,7 +394,9 @@ namespace PriceIndex
                 return head;
 
             string value = Tiers.TextOn && tint != null ? Tiers.Hexcode(tint.Value) : Value;
-            return head + "\n" + Colour(Label, "Worth  ") + Colour(value, Prices.Money(worth.Value, Currency.Rouble));
+            string shown = Prices.Shown;
+            double amount = _item.StringTemplateId == shown ? Math.Max(1, _item.StackObjectsCount) : Prices.FromRoubles(worth.Value, shown);
+            return head + "\n" + Colour(Label, "Worth  ") + Colour(value, Prices.Money(amount, shown));
         }
 
         private static string Head(Color32? tint)
@@ -559,7 +560,8 @@ namespace PriceIndex
                 }
             }
 
-            tag.Label.fontSize = tag.BaseSize * TextScale * Plugin.TagSize.Value / 100f;
+            tag.FontSize = tag.BaseSize * TextScale * Plugin.TagSize.Value / 100f;
+            tag.Label.fontSize = tag.FontSize;
             tag.Label.fontStyle = bold ? tag.BaseStyle | FontStyles.Bold : tag.BaseStyle;
             tag.Label.color = Il2Cpp.ToColor(textColour);
             tag.Tag.color = background;
@@ -632,6 +634,7 @@ namespace PriceIndex
             tier = Tiers.ForTag(info);
 
             double? roubles;
+            bool trader = false;
             switch (Prices.FleaShown ? Plugin.IconPrice.Value : IconPrice.Trader)
             {
                 case IconPrice.Flea:
@@ -640,6 +643,7 @@ namespace PriceIndex
                     break;
                 case IconPrice.Trader:
                     roubles = info.TraderRoubles;
+                    trader = true;
                     break;
                 default:
                     if (info.Loading)
@@ -648,6 +652,7 @@ namespace PriceIndex
                     if (flea != null || info.TraderRoubles != null)
                     {
                         roubles = Math.Max(flea ?? 0, info.TraderRoubles ?? 0);
+                        trader = info.TraderRoubles != null && info.TraderRoubles >= (flea ?? 0);
                     }
                     else
                     {
@@ -657,21 +662,17 @@ namespace PriceIndex
                     break;
             }
 
-            if (roubles != null && Plugin.Stacks.Value == StackPrice.Single)
-                roubles /= info.Count;
+            if (roubles == null || roubles <= 0)
+                return null;
 
-            return roubles > 0 ? Short(roubles.Value) : null;
-        }
+            string shown = Prices.Shown;
+            double amount = trader && shown != Currency.Rouble && info.TraderPays == shown && info.TraderAmount != null
+                ? info.TraderAmount.Value
+                : Prices.FromRoubles(roubles.Value, shown);
+            if (Plugin.Stacks.Value == StackPrice.Single)
+                amount /= info.Count;
 
-        private static string Short(double roubles)
-        {
-            if (roubles < 1000)
-                return "<1k";
-            if (roubles < 10000)
-                return (roubles / 1000).ToString("0.#", CultureInfo.InvariantCulture) + "k";
-            if (roubles < 1000000)
-                return Math.Round(roubles / 1000).ToString("0") + "k";
-            return (roubles / 1000000).ToString("0.#", CultureInfo.InvariantCulture) + "M";
+            return Prices.Tag(amount, shown);
         }
 
         private static Placement Create(ItemView cell)
@@ -1003,6 +1004,7 @@ namespace PriceIndex
         public ItemView Cell;
         public FontStyles BaseStyle;
         public float BaseSize;
+        public float FontSize;
 
         private int framesLeft;
 
@@ -1057,19 +1059,22 @@ namespace PriceIndex
             tagImage.pixelsPerUnitMultiplier = scale;
             label.rectTransform.offsetMin = Il2Cpp.V2(left, 0f);
             label.rectTransform.offsetMax = Il2Cpp.V2(-right, 0f);
-            float width = left + label.preferredWidth + right;
             RectTransform rect = Il2Cpp.Rect(placement);
-            rect.sizeDelta = Il2Cpp.V2(width, height);
 
             RectTransform cellRect = Il2Cpp.Rect(cell);
             Rect cellArea = cellRect.rect;
+            float cellWidth = cellArea.width;
 
             TextMeshProUGUI mastery = cell.TryCast<SlotItemView>()?._masteringLabel;
             if (Showing(mastery) && TextBox(mastery, cellRect, cellArea, out Box masteryBox))
             {
-                Place(rect, masteryBox.XMax + Gap * 3, masteryBox.YMin);
+                float x = masteryBox.XMax + Gap * 3;
+                Fit(placement, label, rect, cellWidth - x - IconPatches.Padding, left, right, height);
+                Place(rect, x, masteryBox.YMin);
                 return;
             }
+
+            float width = Fit(placement, label, rect, cellWidth - IconPatches.Padding * 2, left, right, height);
 
             if (Plugin.IconPosition.Value == IconPosition.MiddleLeft)
             {
@@ -1106,6 +1111,25 @@ namespace PriceIndex
             }
 
             Place(rect, IconPatches.Padding, y);
+        }
+
+        private static float Fit(Placement placement, TextMeshProUGUI label, RectTransform rect, float room, float left, float right, float height)
+        {
+            float wanted = placement.FontSize;
+            if (wanted > 0 && Math.Abs(label.fontSize - wanted) > 0.001f)
+                label.fontSize = wanted;
+
+            float width = label.preferredWidth;
+            float space = room - left - right;
+            if (wanted > 0 && width > space && space > 0)
+            {
+                label.fontSize = wanted * space / width;
+                width = space;
+            }
+
+            float total = left + width + right;
+            rect.sizeDelta = Il2Cpp.V2(total, height);
+            return total;
         }
 
         private static void Place(RectTransform rect, float x, float y)

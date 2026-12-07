@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -1103,22 +1104,86 @@ namespace PriceIndex
 
         public static double? MoneyRoubles(Item item)
         {
-            double count = Math.Max(1, item.StackObjectsCount);
-            string currency = item.StringTemplateId;
+            double rate = RoublesPer(item.StringTemplateId);
+            return rate > 0 ? Math.Max(1, item.StackObjectsCount) * rate : (double?)null;
+        }
+
+        public static double RoublesPer(string currency)
+        {
             if (currency == Currency.Rouble)
-                return count;
+                return 1d;
 
             var traders = Session?.Traders;
-            if (traders == null)
-                return null;
+            if (currency == null || traders == null)
+                return 0d;
             foreach (Trader trader in Il2Cpp.Items(traders))
             {
                 double rate = 0;
                 if (trader?._supplyData?.CurrencyCourses != null && trader._supplyData.CurrencyCourses.TryGetValue(currency, out rate) && rate > 0)
-                    return count * rate;
+                    return rate;
             }
 
-            return null;
+            return 0d;
+        }
+
+        public static string Shown
+        {
+            get
+            {
+                string wanted;
+                switch (Plugin.Currency.Value)
+                {
+                    case DisplayCurrency.Dollars:
+                        wanted = Currency.Dollar;
+                        break;
+                    case DisplayCurrency.Euros:
+                        wanted = Currency.Euro;
+                        break;
+                    default:
+                        return Currency.Rouble;
+                }
+
+                return RoublesPer(wanted) > 0 ? wanted : Currency.Rouble;
+            }
+        }
+
+        public static double FromRoubles(double roubles, string currency)
+        {
+            double rate = RoublesPer(currency);
+            return rate > 0 ? roubles / rate : roubles;
+        }
+
+        public static string Tag(double amount, string currency)
+        {
+            bool roubles = currency == Currency.Rouble;
+            if (!roubles)
+            {
+                string sign = currency == Currency.Dollar ? "$" : "€";
+                double whole = Math.Round(amount);
+                if (amount < 1)
+                    return "<" + sign + "1";
+                if (Plugin.ExactTags.Value || whole < 1000)
+                    return sign + Money(whole);
+                return sign + Short(amount);
+            }
+
+            string text;
+            if (Plugin.ExactTags.Value)
+                text = Money(amount);
+            else if (amount < 1000)
+                text = "<1k";
+            else
+                text = Short(amount);
+            return Plugin.RoubleSign.Value ? text + " ₽" : text;
+        }
+
+        private static string Short(double amount)
+        {
+            if (amount < 10000)
+                return (amount / 1000).ToString("0.#", CultureInfo.InvariantCulture) + "k";
+            if (amount < 1000000)
+                return Math.Round(amount / 1000).ToString("0") + "k";
+            return (amount / 1000000).ToString("0.#", CultureInfo.InvariantCulture) + "M";
         }
 
         private static double Rate(Trader trader, string currency)
@@ -1231,6 +1296,7 @@ namespace PriceIndex
         public double? FleaEach;
         public double? FleaTotal;
         public double FleaKeep;
+        public string FleaCurrency = Currency.Rouble;
 
         public string TraderName = "Traders";
         public string TraderValue;
@@ -1238,6 +1304,8 @@ namespace PriceIndex
         public string TraderTip;
         public string TraderCurrency = Currency.Rouble;
         public double? TraderRoubles;
+        public string TraderPays = Currency.Rouble;
+        public double? TraderAmount;
         public double? ColourFlea;
         public bool IsAmmo;
         public double? ColourTrader;
@@ -1373,6 +1441,7 @@ namespace PriceIndex
             var info = new PriceInfo { Count = count, Slots = Math.Max(1, size.X * size.Y) };
             bool hasContents = Prices.AllItems(item).Any(part => !Il2Cpp.Same(part, item) && Prices.InGrid(part));
 
+            string shown = Prices.Shown;
             var fleaTip = new StringBuilder();
             string block = Prices.FleaBlock(item);
             double each = 0;
@@ -1390,11 +1459,14 @@ namespace PriceIndex
                     info.FleaBanned = block != null;
                     if (info.FleaLocked)
                         info.FleaName = "Flea market (locked)";
-                    info.FleaValue = Amount(each, total, count, null) + info.PerSlot(total, null);
-                    info.FleaText = Amount(each, total, count, Currency.Rouble) + info.PerSlot(total, Currency.Rouble);
-                    fleaTip.Append("Sells for about ").Append(Prices.Money(total, Currency.Rouble));
+                    double shownEach = Prices.FromRoubles(each, shown);
+                    double shownTotal = Prices.FromRoubles(total, shown);
+                    info.FleaCurrency = shown;
+                    info.FleaValue = Amount(shownEach, shownTotal, count, null) + info.PerSlot(shownTotal, null);
+                    info.FleaText = Amount(shownEach, shownTotal, count, shown) + info.PerSlot(shownTotal, shown);
+                    fleaTip.Append("Sells for about ").Append(Prices.Money(shownTotal, shown));
                     if (count > 1)
-                        fleaTip.Append(" (").Append(Prices.Money(each, Currency.Rouble)).Append(" each)");
+                        fleaTip.Append(" (").Append(Prices.Money(shownEach, shown)).Append(" each)");
                     fleaTip.Append(exact ? ".\nPrice from Better Flea." : ".\nPrice from the base game.");
 
                     if (info.FleaLocked)
@@ -1438,24 +1510,34 @@ namespace PriceIndex
                 double traderEach = (double)best.Amount / stack;
                 double traderTotal = traderEach * count;
                 double roubles = best.Roubles / stack * count;
+                info.TraderPays = best.Currency;
+                info.TraderAmount = traderTotal;
+                string traderShown = shown == Currency.Rouble ? best.Currency : shown;
+                if (traderShown != best.Currency)
+                {
+                    traderTotal = Prices.FromRoubles(roubles, traderShown);
+                    traderEach = traderTotal / count;
+                }
+
                 info.TraderName = best.Trader.LocalizedName;
-                info.TraderCurrency = best.Currency;
+                info.TraderCurrency = traderShown;
                 info.TraderRoubles = roubles;
                 info.TraderValue = Amount(traderEach, traderTotal, count, null) + info.PerSlot(traderTotal, null);
-                info.TraderText = Amount(traderEach, traderTotal, count, best.Currency) + info.PerSlot(traderTotal, best.Currency);
-                traderTip.Append(best.Trader.LocalizedName).Append(" pays the most: ").Append(Prices.Money(traderTotal, best.Currency));
-                if (best.Currency != Currency.Rouble)
+                info.TraderText = Amount(traderEach, traderTotal, count, traderShown) + info.PerSlot(traderTotal, traderShown);
+                traderTip.Append(best.Trader.LocalizedName).Append(" pays the most: ").Append(Prices.Money(traderTotal, traderShown));
+                if (shown == Currency.Rouble && best.Currency != Currency.Rouble)
                     traderTip.Append(" (").Append(Prices.Money(roubles, Currency.Rouble)).Append(')');
                 if (count > 1)
-                    traderTip.Append(", ").Append(Prices.Money(traderEach, best.Currency)).Append(" each");
+                    traderTip.Append(", ").Append(Prices.Money(traderEach, traderShown)).Append(" each");
                 traderTip.Append('.');
 
                 if (info.FleaKeep > 0)
                 {
                     double gap = Math.Abs(info.FleaKeep - roubles);
+                    string more = Prices.Money(Prices.FromRoubles(gap, shown), shown);
                     traderTip.Append('\n').Append(info.FleaKeep > roubles
-                        ? "The Flea Market gets you " + Prices.Money(gap, Currency.Rouble) + " more after its fee."
-                        : best.Trader.LocalizedName + " gets you " + Prices.Money(gap, Currency.Rouble) + " more than the Flea Market after its fee.");
+                        ? "The Flea Market gets you " + more + " more after its fee."
+                        : best.Trader.LocalizedName + " gets you " + more + " more than the Flea Market after its fee.");
                 }
             }
             else if (loading)

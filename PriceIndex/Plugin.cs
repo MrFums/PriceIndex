@@ -39,6 +39,13 @@ namespace PriceIndex
         Stack
     }
 
+    public enum DisplayCurrency
+    {
+        Roubles,
+        Dollars,
+        Euros
+    }
+
     [Flags]
     public enum ShowIn
     {
@@ -184,7 +191,10 @@ namespace PriceIndex
         internal static ConfigEntry<StackPrice> Stacks;
         internal static ConfigEntry<int> TagSize;
         internal static ConfigEntry<IconPosition> IconPosition;
+        internal static ConfigEntry<bool> RoubleSign;
+        internal static ConfigEntry<bool> ExactTags;
         internal static ConfigEntry<bool> IncludeFence;
+        internal static ConfigEntry<DisplayCurrency> Currency;
         internal static ConfigEntry<bool> ShowFlea;
         internal static ConfigEntry<bool> PerSlot;
         internal static ConfigEntry<ShowIn> ColoursIn;
@@ -271,12 +281,24 @@ namespace PriceIndex
                 new ConfigDescription("How big the price tag on items is, text and all, as a percentage of the normal size.",
                     new AcceptableValueRange<int>(80, 150)));
             TagSize.SettingChanged += (_, __) => RedrawItems();
+            RoubleSign = Config.Bind("1. Display", "Show ₽ on tags", false,
+                "Put the ₽ sign after rouble prices on items, such as 12k ₽. Dollar and euro prices always show their sign in front.");
+            RoubleSign.SettingChanged += (_, __) => RedrawItems();
+            ExactTags = Config.Bind("1. Display", "Exact prices on tags", false,
+                "Show the full price on items, such as 12 345, instead of a short one such as 12k. "
+                + "A price too long for a small item gets smaller text so it still fits.");
+            ExactTags.SettingChanged += (_, __) => RedrawItems();
             PerSlot = Config.Bind("1. Display", "Price per slot", false,
                 "Add what the item is worth per slot it takes up, after its price in the hover tooltip and inspect window. "
                 + "Only for items bigger than one slot: an item worth 20,000 that takes 4 slots also shows 5,000/slot. "
                 + "Takes effect the next time a tooltip or window opens.");
             IncludeFence = Config.Bind("2. General", "Include Fence", true,
                 "Count Fence when looking for the trader who pays the most.");
+            Currency = Config.Bind("2. General", "Display currency", DisplayCurrency.Roubles,
+                "The currency prices are shown in: on items, in the hover tooltip and in the inspect window. "
+                + "Dollars and euros are worked out at the traders' exchange rate, and a trader who pays in that currency "
+                + "shows exactly what they pay. Colours still use the price in roubles, so they don't change.");
+            Currency.SettingChanged += (_, __) => RedrawItems();
             ShowFlea = Config.Bind("2. General", "Flea prices", true,
                 "Show flea market prices. Untick to hide the flea market everywhere: no flea line in the hover tooltip "
                 + "or inspect window, prices on items show the best trader's price, colours use the trader's price "
