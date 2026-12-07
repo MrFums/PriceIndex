@@ -38,6 +38,9 @@ Press **F12** in game > Fums-PriceIndex.
 - **Stacks**: price one item, the whole stack, or both.
 - **Shows in**: the inspect window, hover tooltip and price on items each have their own. Tick Stash, Raid, or both.
 - **Price tag size on items**: make the price tag bigger or smaller.
+- **Show ₽ on tags** (off by default): rouble prices on items get the sign, `12k ₽`.
+- **Exact prices on tags** (off by default): the full price on items, `12 345`, instead of `12k`.
+- **Display currency**: show every price in roubles (the default), dollars or euros, at the traders' exchange rate. Colours still go by roubles.
 - **Include Fence**, and how often flea prices are asked for again.
 
 ### Colours
