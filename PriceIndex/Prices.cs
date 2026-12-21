@@ -1066,8 +1066,10 @@ namespace PriceIndex
                 {
                     price = trader.GetUserItemPrice(item);
                 }
-                catch (OverflowException)
+                catch (Exception e) when (e is OverflowException || e is Il2CppInterop.Runtime.Il2CppException)
                 {
+                    // The game sums a big stack or a full container in an Int32 and overflows. IL2CPP hands
+                    // that back wrapped as Il2CppException, so catching OverflowException alone missed it.
                     continue;
                 }
 
