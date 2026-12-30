@@ -7,33 +7,17 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using Il2CppInterop.Runtime;
-using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace PriceIndex
 {
-    internal static class InspectPatches
+    internal static partial class InspectPatches
     {
         private const string LineName = "PriceIndexLine";
-        private const int MostRowCurrencies = 500;
 
-        private static Il2CppSystem.Enum _fleaId;
-        private static Il2CppSystem.Enum _traderId;
-
-        private static Il2CppSystem.Enum FleaId => _fleaId ??= RowId();
-
-        private static Il2CppSystem.Enum TraderId => _traderId ??= RowId();
-
-        private static Il2CppSystem.Enum RowId()
-        {
-            return Il2CppSystem.Enum.ToObject(Il2CppType.Of<EItemAttributeId>(), (int)EItemAttributeId.MoneySum).Cast<Il2CppSystem.Enum>();
-        }
-
-        private static readonly Dictionary<IntPtr, ItemSpecificationPanel> Waiting = new Dictionary<IntPtr, ItemSpecificationPanel>();
-        private static readonly Dictionary<IntPtr, string> RowCurrency = new Dictionary<IntPtr, string>();
+        private static readonly Dictionary<Ref, ItemSpecificationPanel> Waiting = new Dictionary<Ref, ItemSpecificationPanel>();
 
         private static readonly List<Line> Lines = new List<Line>();
 
@@ -45,6 +29,7 @@ namespace PriceIndex
             harmony.Patch(recreate,
                 prefix: new HarmonyMethod(typeof(InspectPatches), nameof(RecreatePrefix)),
                 postfix: new HarmonyMethod(typeof(InspectPatches), nameof(RecreatePostfix)));
+            ApplyIcons(harmony);
         }
 
         private static void RecreatePrefix(ItemSpecificationPanel __instance, ref ItemAttribute[] __state)
@@ -52,7 +37,7 @@ namespace PriceIndex
             __state = null;
             try
             {
-                Item item = __instance._item;
+                Item item = Interop.ItemOf(__instance);
                 if (Plugin.Inspect.Value != InspectStyle.StatsGrid || !Shows(__instance, item))
                     return;
 
@@ -71,12 +56,12 @@ namespace PriceIndex
         {
             try
             {
-                Item item = __instance._item;
+                Item item = Interop.ItemOf(__instance);
                 if (__state != null)
                 {
                     foreach (ItemAttribute row in __state)
                         item?.Attributes.Remove(row);
-                    SetIcons(__instance._compactBarAttributeViewers);
+                    SetIcons(Interop.CompactRowsOf(__instance));
                 }
 
                 InspectStyle style = Plugin.Inspect.Value;
@@ -91,41 +76,35 @@ namespace PriceIndex
 
         private static bool Shows(ItemSpecificationPanel panel, Item item)
         {
-            return PriceInfo.Shows(item, Plugin.InspectIn.Value) && panel.Examined;
+            return PriceInfo.Shows(item, Plugin.InspectIn.Value) && panel.Examined && !Prices.Unsellable(item);
         }
 
         private static ItemAttribute[] Rows(ItemSpecificationPanel panel, Item item)
         {
             PriceInfo info = PriceInfo.For(item, Redraw.OnPrice, true);
             if (info.Loading || info.Refreshing)
-                Waiting[panel.Pointer] = panel;
+                Waiting[Interop.Key(panel)] = panel;
 
             Color32? tint = Tiers.ForText(info);
-            ItemAttribute trader = Row(TraderId, info.TraderName, Tiers.Wrap(info.TraderValue, tint), info.TraderTip, info.TraderCurrency);
+            ItemAttribute trader = Row(false, info.TraderName, Tiers.Wrap(info.TraderValue, tint), info.TraderTip, info.TraderCurrency);
             if (!Prices.FleaShown)
                 return new[] { trader };
 
             return new[]
             {
-                Row(FleaId, info.FleaName, Tiers.Wrap(info.FleaValue, tint), info.FleaTip, info.FleaCurrency),
+                Row(true, info.FleaName, Tiers.Wrap(info.FleaValue, tint), info.FleaTip, info.FleaCurrency),
                 trader
             };
         }
 
-        private static ItemAttribute Row(Il2CppSystem.Enum id, string name, string value, string tooltip, string currency)
+        private static ItemAttribute Row(bool flea, string name, string value, string tooltip, string currency)
         {
-            var row = new ItemAttribute(id)
-            {
-                Name = name,
-                DisplayNameFunc = (Func<string>)(() => name),
-                StringValue = (Func<string>)(() => value),
-                FullStringValue = (Func<string>)(() => tooltip),
-                DisplayType = (Func<EItemAttributeDisplayType>)(() => EItemAttributeDisplayType.Compact)
-            };
-
-            if (RowCurrency.Count >= MostRowCurrencies)
-                RowCurrency.Clear();
-            RowCurrency[row.Pointer] = currency;
+            ItemAttribute row = NewRow(flea, currency);
+            row.Name = name;
+            row.DisplayNameFunc = (Func<string>)(() => name);
+            row.StringValue = (Func<string>)(() => value);
+            row.FullStringValue = (Func<string>)(() => tooltip);
+            row.DisplayType = (Func<EItemAttributeDisplayType>)(() => EItemAttributeDisplayType.Compact);
             return row;
         }
 
@@ -140,10 +119,10 @@ namespace PriceIndex
 
         private static void SetIcon(ItemAttribute attribute, CompactCharacteristicPanel row)
         {
-            if (attribute == null || !RowCurrency.TryGetValue(attribute.Pointer, out string currency) || row == null || row.Icon == null)
+            if (!IsPrice(attribute, out string currency) || row == null || row.Icon == null)
                 return;
 
-            Sprite sign = EFTHardSettings.Instance.StaticIcons.GetSmallCurrencySign(new Il2CppSystem.Nullable<MongoID>(Currency.Id(currency)), true);
+            Sprite sign = Interop.CurrencySign(currency);
             row.Icon.sprite = sign;
             row.Icon.gameObject.SetActive(sign != null);
             if (sign != null)
@@ -160,15 +139,15 @@ namespace PriceIndex
 
         private static void ShowLine(ItemSpecificationPanel panel, ItemAttribute[] rows, InspectStyle style)
         {
-            Line line = Lines.FirstOrDefault(l => Il2Cpp.Same(l.Panel, panel));
+            Line line = Lines.FirstOrDefault(l => Interop.Same(l.Panel, panel));
             if (rows == null)
             {
-                if (line != null && Il2Cpp.Alive(line.Copy))
+                if (line != null && Interop.Alive(line.Copy))
                     line.Copy.gameObject.SetActive(false);
                 return;
             }
 
-            if (line == null || !Il2Cpp.Alive(line.Copy))
+            if (line == null || !Interop.Alive(line.Copy))
             {
                 line = CreateLine(panel);
                 if (line == null)
@@ -186,7 +165,7 @@ namespace PriceIndex
             line.Copy.constraintCount = line.Grid.constraintCount;
             CloseGap(line, style == InspectStyle.LineAboveStats);
 
-            SimpleTooltip tooltip = panel._secondaryTooltip;
+            SimpleTooltip tooltip = Interop.TooltipOf(panel);
             for (int i = 0; i < line.Rows.Length; i++)
             {
                 CompactCharacteristicPanel row = line.Rows[i];
@@ -221,7 +200,7 @@ namespace PriceIndex
                 rows[i].name = LineName + "Row" + i;
             }
 
-            Lines.RemoveAll(l => !Il2Cpp.Alive(l.Panel) || !Il2Cpp.Alive(l.Copy));
+            Lines.RemoveAll(l => !Interop.Alive(l.Panel) || !Interop.Alive(l.Copy));
             var line = new Line { Panel = panel, Grid = grid, Copy = layout, Rows = rows };
             Lines.Add(line);
             return line;
@@ -242,7 +221,7 @@ namespace PriceIndex
             Transform top = grid;
             foreach (Component part in new Component[] { panel._charPanelContainer, panel._charDurability, panel._charMastering })
             {
-                if (part != null && Il2Cpp.Same(part.transform.parent, grid.parent) && part.gameObject.activeSelf
+                if (part != null && Interop.Same(part.transform.parent, grid.parent) && part.gameObject.activeSelf
                     && part.transform.GetSiblingIndex() < top.GetSiblingIndex())
                     top = part.transform;
             }
@@ -266,7 +245,7 @@ namespace PriceIndex
         {
             foreach (Line line in Lines)
             {
-                if (Il2Cpp.Alive(line.Copy) && Il2Cpp.Alive(line.Grid) && line.Copy.constraintCount != line.Grid.constraintCount)
+                if (Interop.Alive(line.Copy) && Interop.Alive(line.Grid) && line.Copy.constraintCount != line.Grid.constraintCount)
                     line.Copy.constraintCount = line.Grid.constraintCount;
             }
         }
@@ -277,7 +256,7 @@ namespace PriceIndex
             Waiting.Clear();
             foreach (ItemSpecificationPanel panel in panels)
             {
-                if (!Il2Cpp.Alive(panel) || !panel.isActiveAndEnabled || panel._item == null)
+                if (!Interop.Alive(panel) || !panel.isActiveAndEnabled || Interop.ItemOf(panel) == null)
                     continue;
 
                 try
@@ -309,8 +288,7 @@ namespace PriceIndex
         {
             var showTooltip = AccessTools.DeclaredMethod(typeof(GridItemView), nameof(GridItemView.ShowTooltip))
                               ?? throw new MissingMethodException(nameof(GridItemView), nameof(GridItemView.ShowTooltip));
-            var tooltipShow = AccessTools.Method(typeof(SimpleTooltip), nameof(SimpleTooltip.Show),
-                                  new[] { typeof(string), typeof(Il2CppSystem.Nullable<Vector2>), typeof(float), typeof(Il2CppSystem.Nullable<float>), typeof(bool) })
+            var tooltipShow = AccessTools.Method(typeof(SimpleTooltip), nameof(SimpleTooltip.Show), Interop.TooltipShow)
                               ?? throw new MissingMethodException(nameof(SimpleTooltip), nameof(SimpleTooltip.Show));
 
             harmony.Patch(showTooltip,
@@ -376,6 +354,8 @@ namespace PriceIndex
             PriceInfo info = PriceInfo.For(_item, Redraw.OnPrice, true);
             Color32? nameTint = !Tiers.NamesOnHover ? null : Tiers.ShowsBanned(_item) ? Tiers.Banned : Tiers.ForName(info);
             string head = Head(nameTint);
+            if (info.Unsellable)
+                return head;
 
             Color32? tint = Tiers.ForText(info);
             string value = tint != null ? Tiers.Hexcode(tint.Value) : Value;
@@ -412,33 +392,31 @@ namespace PriceIndex
         }
     }
 
-    internal static class IconPatches
+    internal static partial class IconPatches
     {
         private const string LabelName = "PriceIndexPriceTag";
         internal const float Padding = 2f;
 
         private const double FrameBudget = 2d;
-        private const float PendingCheckSeconds = 0.25f;
 
-        private static readonly Dictionary<IntPtr, ItemView> Waiting = new Dictionary<IntPtr, ItemView>();
-        private static readonly Dictionary<IntPtr, ItemView> Drawn = new Dictionary<IntPtr, ItemView>();
-        private static readonly Dictionary<IntPtr, ItemView> Pending = new Dictionary<IntPtr, ItemView>();
+        private static readonly Dictionary<Ref, ItemView> Waiting = new Dictionary<Ref, ItemView>();
+        private static readonly Dictionary<Ref, ItemView> Drawn = new Dictionary<Ref, ItemView>();
         private static readonly Queue<ItemView> Due = new Queue<ItemView>();
-        private static readonly HashSet<IntPtr> InLine = new HashSet<IntPtr>();
-        private static readonly Dictionary<IntPtr, CellTint> Tints = new Dictionary<IntPtr, CellTint>();
-        private static readonly Dictionary<IntPtr, Placement> Tags = new Dictionary<IntPtr, Placement>();
-        private static float _pendingCheckAt;
+        private static readonly HashSet<Ref> InLine = new HashSet<Ref>();
+        private static readonly Parts<CellTint> Tints = new Parts<CellTint>();
+        private static readonly Parts<Placement> Tags = new Parts<Placement>();
 
         public static void Apply(Harmony harmony)
         {
             var setPanel = AccessTools.DeclaredMethod(typeof(ItemView), nameof(ItemView.SetQuestItemViewPanel))
                            ?? throw new MissingMethodException(nameof(ItemView), nameof(ItemView.SetQuestItemViewPanel));
             harmony.Patch(setPanel, postfix: new HarmonyMethod(typeof(IconPatches), nameof(CellPostfix)));
+            ApplySearched(harmony);
         }
 
         private static int _frame = -1;
-        private static readonly Dictionary<IntPtr, (IntPtr Item, bool Searched, bool Examined)> DrawnThisFrame =
-            new Dictionary<IntPtr, (IntPtr, bool, bool)>();
+        private static readonly Dictionary<Ref, (Ref Item, bool Searched, bool Examined)> DrawnThisFrame =
+            new Dictionary<Ref, (Ref, bool, bool)>();
 
         private static void CellPostfix(ItemView __instance)
         {
@@ -450,10 +428,10 @@ namespace PriceIndex
                 DrawnThisFrame.Clear();
             }
 
-            var state = (Il2Cpp.Key(__instance.Item), __instance.IsSearched, __instance.Examined);
-            if (DrawnThisFrame.TryGetValue(__instance.Pointer, out var drawn) && drawn == state)
+            var state = (Interop.Key(__instance.Item), __instance.IsSearched, __instance.Examined);
+            if (DrawnThisFrame.TryGetValue(Interop.Key(__instance), out var drawn) && drawn == state)
                 return;
-            DrawnThisFrame[__instance.Pointer] = state;
+            DrawnThisFrame[Interop.Key(__instance)] = state;
             Draw(__instance);
         }
 
@@ -477,17 +455,17 @@ namespace PriceIndex
             bool grid = cell.TryCast<GridItemView>() != null;
             if (grid)
             {
-                Drawn[cell.Pointer] = cell;
-                if (!cell.IsSearched || !cell.Examined)
-                    Pending[cell.Pointer] = cell;
+                Drawn[Interop.Key(cell)] = cell;
+                WatchHidden(cell);
             }
 
             Item item = cell.Item;
-            if (ShowsMoney(cell, grid, item))
+            bool hiddenStock = !Plugin.OnTraderStock.Value && item?.Owner?.OwnerType == EOwnerType.Trader;
+            if (!hiddenStock && ShowsMoney(cell, grid, item))
             {
                 double? roubles = Prices.MoneyColourRoubles(item);
                 if (roubles == null)
-                    Waiting[cell.Pointer] = cell;
+                    Waiting[Interop.Key(cell)] = cell;
                 Color32? worth = Tiers.ForMoney(roubles);
                 TintCell(cell, Tiers.NamesOnItems ? worth : null, Tiers.ItemBackgroundOn ? worth : null);
                 Transform moneyTag = cell.transform.Find(LabelName);
@@ -497,15 +475,16 @@ namespace PriceIndex
             }
 
             bool locked = false;
-            bool shows = Shows(cell, grid, item, Plugin.ColoursIn.Value);
-            bool tagged = Plugin.IconPrice.Value != IconPrice.Off && Shows(cell, grid, item, Plugin.IconIn.Value);
+            bool allowed = !hiddenStock && (Plugin.OnModding.Value || cell.TryCast<ModdingSelectableItemView>() == null);
+            bool shows = allowed && Shows(cell, grid, item, Plugin.ColoursIn.Value);
+            bool tagged = allowed && !Plugin.TagsHidden && Plugin.IconPrice.Value != IconPrice.Off && Shows(cell, grid, item, Plugin.IconIn.Value);
             bool named = shows && Tiers.NamesOnItems;
             bool backed = shows && Tiers.ItemBackgroundOn;
             bool needsFlea = NeedsFlea(tagged, named, backed);
-            bool warms = !tagged && Warms(cell, grid, item);
+            bool warms = !tagged && !hiddenStock && Warms(cell, grid, item);
             PriceInfo info = tagged || named || backed || warms ? PriceInfo.ForIcon(item, needsFlea || warms, warms && !needsFlea) : null;
             if (info != null && info.Loading)
-                Waiting[cell.Pointer] = cell;
+                Waiting[Interop.Key(cell)] = cell;
 
             Color32? back = backed ? Tiers.ForItem(info) : null;
             Color32? name = named ? Tiers.ForName(info) : null;
@@ -530,8 +509,8 @@ namespace PriceIndex
                 return;
             }
 
-            Placement tag = null;
-            if (existing != null && !Tags.TryGetValue(existing.gameObject.Pointer, out tag))
+            Placement tag = existing != null ? Tags.Find(existing.gameObject) : null;
+            if (existing != null && tag == null)
             {
                 UnityEngine.Object.Destroy(existing.gameObject);
                 existing.name = LabelName + "Old";
@@ -542,15 +521,16 @@ namespace PriceIndex
                 return;
 
             tag.Label.text = text;
-            Color32 textColour = locked ? LockedColour : TextColour;
-            Color background = DefaultBackground;
+            tag.SetStyle(Plugin.TagStyle.Value == TagStyle.Tab, TagSprite());
+            Color32 textColour = locked ? LockedColour : tag.Tab ? TabText : TextColour;
+            Color background = tag.Tab ? TabBackground : DefaultBackground;
             bool bold = false;
             if (tier != null)
             {
                 bold = true;
                 if (Tiers.TagBackgroundOn)
                 {
-                    background = Il2Cpp.ToColor(Tiers.Backing(tier.Value));
+                    background = Interop.ToColor(Tiers.Backing(tier.Value));
                     textColour = LightText;
                 }
                 else
@@ -560,10 +540,10 @@ namespace PriceIndex
                 }
             }
 
-            tag.FontSize = tag.BaseSize * TextScale * Plugin.TagSize.Value / 100f;
+            tag.FontSize = (tag.Tab ? tag.NameSize * TabTextScale : tag.BaseSize * TextScale) * Plugin.TagSize.Value / 100f;
             tag.Label.fontSize = tag.FontSize;
             tag.Label.fontStyle = bold ? tag.BaseStyle | FontStyles.Bold : tag.BaseStyle;
-            tag.Label.color = Il2Cpp.ToColor(textColour);
+            tag.Label.color = Interop.ToColor(textColour);
             tag.Tag.color = background;
             tag.gameObject.SetActive(true);
             tag.transform.SetAsLastSibling();
@@ -609,18 +589,17 @@ namespace PriceIndex
 
         private static void TintCell(ItemView cell, Color32? name, Color32? back)
         {
-            IntPtr key = cell.gameObject.Pointer;
-            if (!Tints.TryGetValue(key, out CellTint holder) || !Il2Cpp.Alive(holder))
+            CellTint holder = Tints.Find(cell.gameObject);
+            if (holder == null)
             {
-                Tints.Remove(key);
                 if (name == null && back == null)
                     return;
-                holder = Il2Cpp.Add<CellTint>(cell.gameObject);
+                holder = Interop.Add<CellTint>(cell.gameObject);
                 if (holder == null)
                     return;
                 holder.Caption = cell.TryCast<GridItemView>()?.Caption;
                 holder.View = cell;
-                Tints[key] = holder;
+                Tints.Set(cell.gameObject, holder);
             }
 
             holder.Name = name;
@@ -671,6 +650,8 @@ namespace PriceIndex
                 : Prices.FromRoubles(roubles.Value, shown);
             if (Plugin.Stacks.Value == StackPrice.Single)
                 amount /= info.Count;
+            if (Plugin.TagPerSlot.Value)
+                amount /= info.Slots;
 
             return Prices.Tag(amount, shown);
         }
@@ -681,13 +662,13 @@ namespace PriceIndex
             if (count == null)
                 return null;
 
-            GameObject tag = Il2Cpp.NewObject(LabelName, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-            RectTransform rect = Il2Cpp.Rect(tag.transform);
+            GameObject tag = Interop.NewObject(LabelName, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            RectTransform rect = Interop.Rect(tag.transform);
             rect.SetParent(cell.transform, false);
             rect.anchorMin = Vector2.zero;
             rect.anchorMax = Vector2.zero;
             rect.pivot = Vector2.zero;
-            rect.anchoredPosition = Il2Cpp.V2(Padding, Padding);
+            rect.anchoredPosition = Interop.V2(Padding, Padding);
 
             var image = tag.GetComponent<Image>();
             image.sprite = TagSprite();
@@ -709,7 +690,7 @@ namespace PriceIndex
             label.fontSize = count.fontSize * TextScale;
             label.margin = Vector4.zero;
             label.alignment = TextAlignmentOptions.MidlineLeft;
-            label.color = Il2Cpp.ToColor(TextColour);
+            label.color = Interop.ToColor(TextColour);
             foreach (Component extra in label.GetComponents<Component>())
             {
                 if (extra.TryCast<RectTransform>() == null && extra.TryCast<TextMeshProUGUI>() == null && extra.TryCast<CanvasRenderer>() == null)
@@ -719,9 +700,9 @@ namespace PriceIndex
             var text = label.rectTransform;
             text.anchorMin = Vector2.zero;
             text.anchorMax = Vector2.one;
-            text.pivot = Il2Cpp.V2(0f, 0.5f);
+            text.pivot = Interop.V2(0f, 0.5f);
 
-            Placement placement = Il2Cpp.Add<Placement>(tag);
+            Placement placement = Interop.Add<Placement>(tag);
             if (placement == null)
             {
                 UnityEngine.Object.Destroy(tag);
@@ -733,32 +714,47 @@ namespace PriceIndex
             placement.Cell = cell;
             placement.BaseStyle = label.fontStyle;
             placement.BaseSize = count.fontSize;
-            Tags[tag.Pointer] = placement;
+            placement.BaseFont = label.font;
+            placement.BaseMaterial = label.fontSharedMaterial;
+            TextMeshProUGUI name = cell.TryCast<GridItemView>()?.Caption;
+            if (name != null)
+            {
+                placement.NameSize = name.fontSize;
+                placement.NameFont = name.font;
+                placement.NameMaterial = name.fontSharedMaterial;
+            }
+            Tags.Set(tag, placement);
             return placement;
         }
 
-        private static readonly Color32 TextColour = Il2Cpp.Rgba(0xc5, 0xc3, 0xb2, 0xff);
-        private static readonly Color DefaultBackground = Il2Cpp.Colour(0f, 0f, 0f, 0.6f);
-        private static readonly Color TintedTextBackground = Il2Cpp.Colour(0f, 0f, 0f, 0.82f);
-        private static readonly Color32 LightText = Il2Cpp.Rgba(0xf2, 0xf0, 0xe4, 0xff);
-        private static readonly Color32 LockedColour = Il2Cpp.Rgba(0xe0, 0x8a, 0x4a, 0xff);
+        private static readonly Color32 TextColour = Interop.Rgba(0xc5, 0xc3, 0xb2, 0xff);
+        private static readonly Color32 TabText = Interop.Rgba(0xd4, 0xc7, 0x94, 0xff);
+        private static readonly Color TabBackground = Interop.Colour(8f / 255f, 9f / 255f, 8f / 255f, 0.7f);
+        private static readonly Color DefaultBackground = Interop.Colour(0f, 0f, 0f, 0.6f);
+        private static readonly Color TintedTextBackground = Interop.Colour(0f, 0f, 0f, 0.82f);
+        private static readonly Color32 LightText = Interop.Rgba(0xf2, 0xf0, 0xe4, 0xff);
+        private static readonly Color32 LockedColour = Interop.Rgba(0xe0, 0x8a, 0x4a, 0xff);
 
         internal const int TagHeight = 32;
         private const int TagPoint = 12;
         private const int TagWidth = TagPoint + 24;
         internal const int TagLeft = TagPoint + 5;
         internal const float TextScale = 0.7f;
+        private const float TabTextScale = 0.85f;
+        internal const float TabPadding = 1f;
+        internal const float TabSide = 0.35f;
+        internal const float TabHeight = 1.31f;
         internal const float TagToText = 1.45f;
         internal const int HoleGap = 5;
         private static Sprite tagSprite;
 
         private static Sprite TagSprite()
         {
-            if (tagSprite != null && Il2Cpp.Alive(tagSprite) && Il2Cpp.Alive(tagSprite.texture))
+            if (tagSprite != null && Interop.Alive(tagSprite) && Interop.Alive(tagSprite.texture))
                 return tagSprite;
 
             const int samples = 4;
-            var pixels = new Il2CppStructArray<Color32>(TagWidth * TagHeight);
+            Color32s pixels = new Color32[TagWidth * TagHeight];
             for (int y = 0; y < TagHeight; y++)
             {
                 for (int x = 0; x < TagWidth; x++)
@@ -770,7 +766,7 @@ namespace PriceIndex
                         if (InTag(x + (sx + 0.5f) / samples, y + (sy + 0.5f) / samples))
                             inside++;
                     }
-                    pixels[y * TagWidth + x] = Il2Cpp.Rgba(255, 255, 255, (byte)(255 * inside / (samples * samples)));
+                    pixels[y * TagWidth + x] = Interop.Rgba(255, 255, 255, (byte)(255 * inside / (samples * samples)));
                 }
             }
 
@@ -793,7 +789,7 @@ namespace PriceIndex
             border.y = 8;
             border.z = 8;
             border.w = 8;
-            tagSprite = Sprite.Create(texture, area, Il2Cpp.V2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, border);
+            tagSprite = Sprite.Create(texture, area, Interop.V2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, border);
             tagSprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
             return tagSprite;
         }
@@ -828,8 +824,8 @@ namespace PriceIndex
         public static void RedrawAll()
         {
             Prune(Drawn);
-            Prune(Tints);
-            Prune(Tags);
+            Tints.Prune();
+            Tags.Prune();
             foreach (ItemView cell in Drawn.Values)
             {
                 if (cell.isActiveAndEnabled)
@@ -837,24 +833,24 @@ namespace PriceIndex
             }
         }
 
-        private static void Prune<T>(Dictionary<IntPtr, T> table) where T : UnityEngine.Object
+        internal static void Prune<T>(Dictionary<Ref, T> table) where T : UnityEngine.Object
         {
-            List<IntPtr> dead = null;
+            List<Ref> dead = null;
             foreach (var pair in table)
             {
-                if (!Il2Cpp.Alive(pair.Value))
-                    (dead ??= new List<IntPtr>()).Add(pair.Key);
+                if (!Interop.Alive(pair.Value))
+                    (dead ??= new List<Ref>()).Add(pair.Key);
             }
 
             if (dead == null)
                 return;
-            foreach (IntPtr key in dead)
+            foreach (Ref key in dead)
                 table.Remove(key);
         }
 
         public static void Update()
         {
-            CheckPending();
+            CheckHidden();
             if (Due.Count == 0)
                 return;
 
@@ -862,61 +858,35 @@ namespace PriceIndex
             while (Due.Count > 0 && watch.Elapsed.TotalMilliseconds < FrameBudget)
             {
                 ItemView cell = Due.Dequeue();
-                InLine.Remove(cell.Pointer);
-                if (Il2Cpp.Alive(cell) && cell.Item != null)
+                InLine.Remove(Interop.Key(cell));
+                if (Interop.Alive(cell) && cell.Item != null)
                     Draw(cell);
             }
         }
 
-        private static void CheckPending()
-        {
-            if (Pending.Count == 0 || Time.unscaledTime < _pendingCheckAt)
-                return;
-            _pendingCheckAt = Time.unscaledTime + PendingCheckSeconds;
-
-            List<IntPtr> done = null;
-            foreach (var pair in Pending)
-            {
-                ItemView cell = pair.Value;
-                if (!Il2Cpp.Alive(cell))
-                {
-                    (done ??= new List<IntPtr>()).Add(pair.Key);
-                    continue;
-                }
-
-                if (cell.IsSearched && cell.Examined)
-                {
-                    (done ??= new List<IntPtr>()).Add(pair.Key);
-                    Line(cell);
-                }
-            }
-
-            if (done == null)
-                return;
-            foreach (IntPtr key in done)
-                Pending.Remove(key);
-        }
-
         private static void Line(ItemView cell)
         {
-            if (cell != null && InLine.Add(cell.Pointer))
+            if (cell != null && InLine.Add(Interop.Key(cell)))
                 Due.Enqueue(cell);
         }
     }
 
     internal class CellTint : MonoBehaviour
     {
+#if SPT5
         public CellTint(IntPtr pointer) : base(pointer)
         {
         }
 
+#endif
         public ItemView View;
         public TextMeshProUGUI Caption;
         public Color32? Name;
         public Color32? Back;
-        public string ShownName;
-        public Color32? ShownTint;
-        public bool BackApplied;
+        internal string ShownName;
+        internal string GameName;
+        internal Color32? ShownTint;
+        internal bool BackApplied;
 
         private void LateUpdate()
         {
@@ -958,10 +928,12 @@ namespace PriceIndex
                 string current = tint.Caption.text ?? string.Empty;
                 if (current != tint.ShownName || !Same(tint.Name, tint.ShownTint))
                 {
+                    if (current != tint.ShownName)
+                        tint.GameName = current;
                     string bare = Bare(current);
                     string wanted = tint.Name != null && bare.Length > 0
                         ? "<color=" + Tiers.Hexcode(tint.Name.Value) + ">" + bare + "</color>"
-                        : bare;
+                        : tint.GameName ?? current;
                     if (current != wanted)
                         tint.Caption.text = wanted;
                     tint.ShownName = wanted;
@@ -976,13 +948,13 @@ namespace PriceIndex
             if (tint.Back != null)
             {
                 tint.BackApplied = true;
-                Color original = view.OriginalBackgroundColor;
-                if (view.Highlighted || view.HighlightedGlobally || !Il2Cpp.Equal(view.BackgroundColor, original))
+                Color original = Interop.OriginalBackgroundOf(view);
+                if (Interop.Highlighted(view) || !Interop.Equal(Interop.BackgroundOf(view), original))
                     return;
 
-                Color wanted = Il2Cpp.ToColor(Tiers.Panel(tint.Back.Value));
+                Color wanted = Interop.ToColor(Tiers.Panel(tint.Back.Value));
                 wanted.a = Math.Max(original.a, 0.85f);
-                if (!Il2Cpp.Equal(view.ColorPanel.color, wanted))
+                if (!Interop.Equal(view.ColorPanel.color, wanted))
                     view.ColorPanel.color = wanted;
             }
             else if (tint.BackApplied)
@@ -995,16 +967,24 @@ namespace PriceIndex
 
     internal class Placement : MonoBehaviour
     {
+#if SPT5
         public Placement(IntPtr pointer) : base(pointer)
         {
         }
 
+#endif
         public Image Tag;
         public TextMeshProUGUI Label;
         public ItemView Cell;
         public FontStyles BaseStyle;
         public float BaseSize;
         public float FontSize;
+        public TMP_FontAsset BaseFont;
+        public Material BaseMaterial;
+        public float NameSize;
+        public TMP_FontAsset NameFont;
+        public Material NameMaterial;
+        public bool Tab;
 
         private int framesLeft;
 
@@ -1013,6 +993,19 @@ namespace PriceIndex
             TagLayout.Layout(this);
             if (--framesLeft <= 0)
                 enabled = false;
+        }
+
+        public void SetStyle(bool tab, Sprite tagSprite)
+        {
+            tab = tab && NameSize > 0f;
+            if (tab == Tab)
+                return;
+
+            Tab = tab;
+            Tag.sprite = tab ? null : tagSprite;
+            Tag.type = tab ? Image.Type.Simple : Image.Type.Sliced;
+            Label.font = tab ? NameFont : BaseFont;
+            Label.fontSharedMaterial = tab ? NameMaterial : BaseMaterial;
         }
 
         public void Follow()
@@ -1039,9 +1032,9 @@ namespace PriceIndex
         public const int SettleFrames = 5;
         private const float Gap = 2f;
         private const float RightPad = 3f;
-        private static readonly Il2CppStructArray<Vector3> Corners = new Il2CppStructArray<Vector3>(4);
+        private static readonly Vector3s Corners = new Vector3[4];
         private static readonly List<Box> Obstacles = new List<Box>();
-        private static readonly Il2CppSystem.Collections.Generic.List<Graphic> Graphics = new Il2CppSystem.Collections.Generic.List<Graphic>();
+        private static readonly GameLists.List<Graphic> Graphics = new GameLists.List<Graphic>();
 
         public static void Layout(Placement placement)
         {
@@ -1052,16 +1045,21 @@ namespace PriceIndex
                 return;
 
             float zoom = Plugin.TagSize.Value / 100f;
-            float height = placement.BaseSize * IconPatches.TextScale * IconPatches.TagToText * zoom;
+            bool tab = placement.Tab;
+            float pad = tab ? IconPatches.TabPadding : IconPatches.Padding;
+            float height = tab
+                ? placement.FontSize * IconPatches.TabHeight
+                : placement.BaseSize * IconPatches.TextScale * IconPatches.TagToText * zoom;
             float scale = IconPatches.TagHeight / height;
-            float left = (IconPatches.TagLeft + IconPatches.HoleGap) / scale;
-            float right = RightPad * zoom;
-            tagImage.pixelsPerUnitMultiplier = scale;
-            label.rectTransform.offsetMin = Il2Cpp.V2(left, 0f);
-            label.rectTransform.offsetMax = Il2Cpp.V2(-right, 0f);
-            RectTransform rect = Il2Cpp.Rect(placement);
+            float left = tab ? placement.FontSize * IconPatches.TabSide : (IconPatches.TagLeft + IconPatches.HoleGap) / scale;
+            float right = tab ? left : RightPad * zoom;
+            if (!tab)
+                tagImage.pixelsPerUnitMultiplier = scale;
+            label.rectTransform.offsetMin = Interop.V2(left, 0f);
+            label.rectTransform.offsetMax = Interop.V2(-right, 0f);
+            RectTransform rect = Interop.Rect(placement);
 
-            RectTransform cellRect = Il2Cpp.Rect(cell);
+            RectTransform cellRect = Interop.Rect(cell);
             Rect cellArea = cellRect.rect;
             float cellWidth = cellArea.width;
 
@@ -1069,16 +1067,16 @@ namespace PriceIndex
             if (Showing(mastery) && TextBox(mastery, cellRect, cellArea, out Box masteryBox))
             {
                 float x = masteryBox.XMax + Gap * 3;
-                Fit(placement, label, rect, cellWidth - x - IconPatches.Padding, left, right, height);
+                Fit(placement, label, rect, cellWidth - x - pad, left, right, height);
                 Place(rect, x, masteryBox.YMin);
                 return;
             }
 
-            float width = Fit(placement, label, rect, cellWidth - IconPatches.Padding * 2, left, right, height);
+            float width = Fit(placement, label, rect, cellWidth - pad * 2, left, right, height);
 
             if (Plugin.IconPosition.Value == IconPosition.MiddleLeft)
             {
-                Place(rect, IconPatches.Padding, (cellArea.height - height) / 2f);
+                Place(rect, pad, (cellArea.height - height) / 2f);
                 return;
             }
 
@@ -1087,22 +1085,22 @@ namespace PriceIndex
             ItemViewBottomPanel bottom = cell.BottomPanel;
             AddText(obstacles, bottom.ItemValue, cellRect, cellArea);
             AddText(obstacles, bottom.ItemInscription, cellRect, cellArea);
-            AddBox(obstacles, bottom.InsuredIcon != null ? Il2Cpp.Rect(bottom.InsuredIcon.transform) : null, cellRect, cellArea);
+            AddBox(obstacles, bottom.InsuredIcon != null ? Interop.Rect(bottom.InsuredIcon.transform) : null, cellRect, cellArea);
             AddBox(obstacles, bottom.RepairBuffIcon != null ? bottom.RepairBuffIcon.rectTransform : null, cellRect, cellArea);
             AddQuestIcon(obstacles, bottom, cellRect, cellArea);
             DurabilitySlider durability = cell.TryCast<SlotItemView>()?._durabilitySlider;
-            AddBox(obstacles, durability != null ? Il2Cpp.Rect(durability) : null, cellRect, cellArea);
+            AddBox(obstacles, durability != null ? Interop.Rect(durability) : null, cellRect, cellArea);
             Transform marker = cell.transform.Find("BetterFleaMarker");
             AddBox(obstacles, marker != null ? marker.TryCast<RectTransform>() : null, cellRect, cellArea);
             AddGraphics(obstacles, bottom.ItemViewStats, cellRect, cellArea);
 
-            float y = IconPatches.Padding;
+            float y = pad;
             for (bool moved = true; moved;)
             {
                 moved = false;
                 foreach (Box box in obstacles)
                 {
-                    if (box.XMin < IconPatches.Padding + width && box.XMax > IconPatches.Padding && box.YMin < y + height && box.YMax > y)
+                    if (box.XMin < pad + width && box.XMax > pad && box.YMin < y + height && box.YMax > y)
                     {
                         y = box.YMax + Gap;
                         moved = true;
@@ -1110,7 +1108,7 @@ namespace PriceIndex
                 }
             }
 
-            Place(rect, IconPatches.Padding, y);
+            Place(rect, pad, y);
         }
 
         private static float Fit(Placement placement, TextMeshProUGUI label, RectTransform rect, float room, float left, float right, float height)
@@ -1128,13 +1126,13 @@ namespace PriceIndex
             }
 
             float total = left + width + right;
-            rect.sizeDelta = Il2Cpp.V2(total, height);
+            rect.sizeDelta = Interop.V2(total, height);
             return total;
         }
 
         private static void Place(RectTransform rect, float x, float y)
         {
-            rect.anchoredPosition = Il2Cpp.V2(x, y);
+            rect.anchoredPosition = Interop.V2(x, y);
         }
 
         private static void AddGraphics(List<Box> obstacles, Component owner, RectTransform cellRect, Rect cellArea)

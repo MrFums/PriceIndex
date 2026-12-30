@@ -1,5 +1,29 @@
 ﻿# Changelog
 
+## 1.5.0
+
+One version number for SPT 4.1 and 5.0 from now on. They're still separate zips.
+
+**Both versions**
+
+- **Price per slot on tags** in F12 (off by default). The price on an item is what it's worth per slot, so something worth 20k that takes 4 slots shows 5k. The tooltip and inspect window still have the full price. Thanks to freestyle for the idea.
+- **Price tag style** in F12. Pick **Tab** if you want the prices to look like Stat Index's stats: a plain dark tab with bigger text. The price tag is still the default.
+- **Show on trader stock** in F12 (on by default). Untick it if opening a trader stutters: no price tags or colours on what the trader sells, and nothing gets priced until you hover it. Your own items keep theirs. Thanks to ihatepepl for the idea.
+- **Colour by price per slot** changes the colour when you fold a gun's stock.
+- Item names go back to the game's own colour when you turn colours off, or only colour the backgrounds. They went white.
+- With Better Flea, an item it has no price for could stop the others around it from getting theirs for a bit, and never got its own average price.
+- You can set a key to hide the prices on items and bring them back: **Toggle price tags** in F12. There's no key set by default.
+- **Show in weapon modding** in F12 (on by default). Untick it to get the price tags and colours off the parts when you're modding, handy if another mod puts its own info there.
+- Items you can't sell anywhere, like secure containers, don't show a price anymore. If the flea won't take it and no trader buys it, there's no price on the item, in the hover tooltip or in the inspect window. Your Kappa isn't 4.9M anymore.
+- No more red `[UNHANDLED][/betterflea/item-price]` line in the server log when you don't have Better Flea. It never broke anything, it just looked bad.
+- A lot fewer price requests in the server log if you don't use Better Flea. It only asks for items you're actually looking at, and it remembers the prices for 4 hours, even if you restart the game. It used to ask for your whole stash on every start, and again every half hour. You can change how long in F12, **Flea price refresh without Better Flea (minutes)**. Thanks to davefarra221 for pointing it out.
+- Visiting a trader in person doesn't make Price Index think you're in a raid anymore. If you had prices or colours set to show only in the stash, they were gone after a visit until your next raid or a restart.
+
+**4.1 only**
+
+- **Display currency**, **Show ₽ on tags** and **Exact prices on tags**, same as in 1.4.0 for SPT 5.0 below. Thanks to mattpsvreis for the display currency idea (PR #5).
+- Colour settings are hex codes in the config file, such as `#4DA3FF`. Colours you've already picked still load.
+
 ## 1.4.0 for SPT 5.0
 
 - New **Display currency** in F12: Roubles (the default), Dollars or Euros. Every price Price Index shows uses it: flea and trader prices, prices on items, the hover tooltip, the inspect window, the worth of money stacks and the "gets you more" lines. Dollars and euros use the traders' exchange rate, the same one the server and the flea value money at. A trader who pays in that currency, such as Peacekeeper with Dollars, shows exactly what they pay. Colours still use the price in roubles, so changing the currency never changes an item's colour. Prices show in roubles until a trader's prices have loaded. Thanks to mattpsvreis for the idea (PR #5).

@@ -3,10 +3,13 @@ using System.Globalization;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
-using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
-using Il2CppInterop.Runtime.Injection;
 using UnityEngine;
+#if SPT5
+using BepInEx.Unity.IL2CPP;
+using BepInEx.Unity.IL2CPP.Configuration;
+using Il2CppInterop.Runtime.Injection;
+#endif
 
 namespace PriceIndex
 {
@@ -30,6 +33,12 @@ namespace PriceIndex
     {
         MiddleLeft,
         BottomLeft
+    }
+
+    public enum TagStyle
+    {
+        PriceTag,
+        Tab
     }
 
     public enum StackPrice
@@ -143,7 +152,7 @@ namespace PriceIndex
                 return false;
             if (hex.Length == 8)
                 value >>= 8;
-            colour = Il2Cpp.Rgba((byte)(value >> 16), (byte)(value >> 8), (byte)value, 0xff);
+            colour = Interop.Rgba((byte)(value >> 16), (byte)(value >> 8), (byte)value, 0xff);
             return true;
         }
 
@@ -153,6 +162,7 @@ namespace PriceIndex
         }
     }
 
+#if SPT5
     internal class Runner : MonoBehaviour
     {
         public Runner(IntPtr pointer) : base(pointer)
@@ -165,16 +175,27 @@ namespace PriceIndex
         }
     }
 
+#endif
     [BepInPlugin(Guid, Name, Version)]
+#if SPT5
     [BepInDependency("com.sptushonka.core", BepInDependency.DependencyFlags.HardDependency)]
     public class Plugin : BasePlugin
+#else
+    [BepInDependency("com.SPT.core", BepInDependency.DependencyFlags.HardDependency)]
+    public class Plugin : BaseUnityPlugin
+#endif
     {
         public const string Guid = "com.fums.priceindex";
         public const string Name = "Fums-PriceIndex";
-        public const string Version = "1.4.0";
+        public const string Version = "1.5.0";
 
+#if SPT5
         internal static new ManualLogSource Log;
         internal static int Frame;
+#else
+        internal static ManualLogSource Log;
+        internal static int Frame => Time.frameCount;
+#endif
 
         private const string DisplaySection = "1. Display";
         private const string ColoursSection = "4. Colours";
@@ -191,14 +212,21 @@ namespace PriceIndex
         internal static ConfigEntry<StackPrice> Stacks;
         internal static ConfigEntry<int> TagSize;
         internal static ConfigEntry<IconPosition> IconPosition;
+        internal static ConfigEntry<TagStyle> TagStyle;
         internal static ConfigEntry<bool> RoubleSign;
         internal static ConfigEntry<bool> ExactTags;
+        internal static ConfigEntry<bool> TagPerSlot;
+        internal static ConfigEntry<bool> OnModding;
+        internal static ConfigEntry<bool> OnTraderStock;
+        internal static ConfigEntry<KeyboardShortcut> TagsKey;
+        internal static bool TagsHidden;
         internal static ConfigEntry<bool> IncludeFence;
         internal static ConfigEntry<DisplayCurrency> Currency;
         internal static ConfigEntry<bool> ShowFlea;
         internal static ConfigEntry<bool> PerSlot;
         internal static ConfigEntry<ShowIn> ColoursIn;
         internal static ConfigEntry<int> RefreshSeconds;
+        internal static ConfigEntry<int> AverageMinutes;
         internal static ConfigEntry<ColourBy> ColourSource;
         internal static ColourSetting ColourBlocked;
         internal static ConfigEntry<bool> ColourEnabled;
@@ -236,9 +264,15 @@ namespace PriceIndex
 
         private static bool _patched;
 
+#if SPT5
         public override void Load()
         {
             Log = base.Log;
+#else
+        private void Awake()
+        {
+            Log = Logger;
+#endif
             _instance = this;
 
             Presets = Config.Bind("0. Presets", "Preset", Preset.Default,
@@ -281,6 +315,10 @@ namespace PriceIndex
                 new ConfigDescription("How big the price tag on items is, text and all, as a percentage of the normal size.",
                     new AcceptableValueRange<int>(80, 150)));
             TagSize.SettingChanged += (_, __) => RedrawItems();
+            TagStyle = Config.Bind("1. Display", "Price tag style", PriceIndex.TagStyle.PriceTag,
+                "What the price on items looks like. PriceTag: a small price tag. "
+                + "Tab: a plain dark tab with bigger text, the same look as Stat Index.");
+            TagStyle.SettingChanged += (_, __) => RedrawItems();
             RoubleSign = Config.Bind("1. Display", "Show ₽ on tags", false,
                 "Put the ₽ sign after rouble prices on items, such as 12k ₽. Dollar and euro prices always show their sign in front.");
             RoubleSign.SettingChanged += (_, __) => RedrawItems();
@@ -288,6 +326,20 @@ namespace PriceIndex
                 "Show the full price on items, such as 12 345, instead of a short one such as 12k. "
                 + "A price too long for a small item gets smaller text so it still fits.");
             ExactTags.SettingChanged += (_, __) => RedrawItems();
+            TagPerSlot = Config.Bind("1. Display", "Price per slot on tags", false,
+                "The price on items is what they're worth per slot they take up, so an item worth 20k that takes 4 slots shows 5k. "
+                + "Handy in a raid for picking what to keep. The hover tooltip and inspect window still show the full price. "
+                + "To colour by it too, tick Colour by price per slot.");
+            TagPerSlot.SettingChanged += (_, __) => RedrawItems();
+            OnModding = Config.Bind("1. Display", "Show in weapon modding", true,
+                "Show price tags and colours on the parts in the weapon modding and weapon build screens. "
+                + "Untick if they get in the way there, such as with another mod that puts its own info on the parts. "
+                + "The hover tooltip and inspect window still show prices.");
+            OnModding.SettingChanged += (_, __) => RedrawItems();
+            OnTraderStock = Config.Bind("1. Display", "Show on trader stock", true,
+                "Show price tags and colours on the items a trader sells. Untick if opening a trader stutters. "
+                + "Your own items on the trader screen still have them, and the hover tooltip and inspect window still show prices.");
+            OnTraderStock.SettingChanged += (_, __) => RedrawItems();
             PerSlot = Config.Bind("1. Display", "Price per slot", false,
                 "Add what the item is worth per slot it takes up, after its price in the hover tooltip and inspect window. "
                 + "Only for items bigger than one slot: an item worth 20,000 that takes 4 slots also shows 5,000/slot. "
@@ -304,10 +356,18 @@ namespace PriceIndex
                 + "or inspect window, prices on items show the best trader's price, colours use the trader's price "
                 + "and there's no flea-banned highlight. No flea prices are asked for. "
                 + "The flea is also hidden when the server has the flea market turned off.");
+            TagsKey = Config.Bind("2. General", "Toggle price tags", KeyboardShortcut.Empty,
+                "Press this key to hide the prices on items, and again to show them. Not set by default. "
+                + "Your other settings stay as they are, and the tags are back the next time you start the game.");
             RefreshSeconds = Config.Bind("3. Advanced", "Flea price refresh (seconds)", 120,
-                new ConfigDescription("How long a flea price is kept before it is asked for again. "
+                new ConfigDescription("Only used with Better Flea. How long a flea price is kept before it is asked for again. "
                                       + "Better Flea's prices drift over time, so they're asked for again now and then.",
                     new AcceptableValueRange<int>(10, 1800)));
+            AverageMinutes = Config.Bind("3. Advanced", "Flea price refresh without Better Flea (minutes)", 240,
+                new ConfigDescription("Only used without Better Flea. How long a flea price is kept before it is asked for again, "
+                                      + "also after restarting the game. These prices hardly change, and each kind of item is its own "
+                                      + "request to the server, so a higher number means fewer lines in the server log.",
+                    new AcceptableValueRange<int>(10, 1440)));
 
             const string colours = "4. Colours";
             ColourEnabled = Config.Bind(colours, "Colours", false,
@@ -346,7 +406,7 @@ namespace PriceIndex
                          + "The price on the item still shows what you can sell it for. Untick to colour banned ammo like other banned items.", 91));
             ColourPerSlot = Config.Bind(colours, "Colour by price per slot", false,
                 Describe("Pick the tier from what the item is worth per slot it takes up, so an item worth 20k that takes 2 slots "
-                         + "is coloured as 10k. The price on the item still shows the full price.", 89));
+                         + "is coloured as 10k. The price on the item doesn't change, that's Price per slot on tags.", 89));
             ColourCategories = Config.Bind(colours, "Colour categories", (ColourCategory)4095,
                 Describe("Which kinds of item get colours. Untick a kind, such as Keys or Ammo, to leave it uncoloured: "
                          + "no background, name colour, price colour or flea-banned highlight.", 90));
@@ -404,9 +464,11 @@ namespace PriceIndex
             var harmony = new Harmony(Guid);
             try
             {
+#if SPT5
                 ClassInjector.RegisterTypeInIl2Cpp<Runner>();
                 ClassInjector.RegisterTypeInIl2Cpp<CellTint>();
                 ClassInjector.RegisterTypeInIl2Cpp<Placement>();
+#endif
                 InspectPatches.Apply(harmony);
                 TooltipPatches.Apply(harmony);
                 IconPatches.Apply(harmony);
@@ -424,7 +486,9 @@ namespace PriceIndex
             IconPosition.SettingChanged += (_, __) => RedrawItems();
             IconIn.SettingChanged += (_, __) => RedrawItems();
             Config.SettingChanged += (_, __) => PriceInfo.Forget();
+#if SPT5
             AddComponent<Runner>();
+#endif
             Log.LogInfo($"{Name} {Version} loaded.");
         }
 
@@ -496,12 +560,23 @@ namespace PriceIndex
             ColoursChanged();
         }
 
+#if SPT5
         internal static void Tick()
         {
             Frame++;
             MainThread.Pump();
+#else
+        private void Update()
+        {
+#endif
             if (!_patched)
                 return;
+
+            if (Keys.Pressed(TagsKey.Value))
+            {
+                TagsHidden = !TagsHidden;
+                RedrawItems();
+            }
 
             Prices.Update();
             InspectPatches.Update();

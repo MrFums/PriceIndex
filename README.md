@@ -19,14 +19,14 @@ If you can't list an item on the flea yet (flea level, found in raid only, or Be
 Price Index is made to be used with [Better Flea](https://github.com/MrFums/BetterFlea), but works fine without it.
 
 - **With Better Flea 2.3.0 or newer** on the server, the flea price is Better Flea's own price for that exact item, with its price multiplier, marked key multiplier and Wipe Cycle applied. With **2.5.0 or newer**, your whole stash is priced in a handful of requests when you reach the menu.
-- **Without it**, or with an older Better Flea, the flea price is worked out from the base game's flea prices, which the game already has, so it's instant.
+- **Without it**, or with an older Better Flea, the flea price is worked out from the base game's flea prices, one request per kind of item. It asks for what's on screen and remembers the prices for 4 hours, also after a restart. You can change that in F12.
 
 The flea row's tooltip says which one you're looking at.
 
 ## Install
-SPT 5.0. Client only, nothing goes on the server. Extract the zip into your SPT folder. It puts the plugin in `BepInEx\plugins\PriceIndex`. Not needed on a headless client. Not yet tested with Fika on SPT 5.0.
+There's a zip for SPT 5.0 and one for SPT 4.1, so grab the one for your version. Client only, nothing goes on the server. Extract the zip into your SPT folder. It puts the plugin in `BepInEx\plugins\PriceIndex`. Not needed on a headless client.
 
-For SPT 4.1, use the 4.1 release of Price Index.
+Works with Fika on SPT 4.1. On SPT 5.0 I've only tried the menus with Fika installed, not a Fika raid.
 
 To remove it, delete that folder.
 
@@ -39,9 +39,14 @@ Press **F12** in game > Fums-PriceIndex.
 - **Price position on items**: bottom left, stepped up past the game's own icons, or halfway up the left edge.
 - **Stacks**: price one item, the whole stack, or both.
 - **Shows in**: the inspect window, hover tooltip and price on items each have their own. Tick Stash, Raid, or both.
+- **Price tag style**: a small price tag (the default), or a plain dark tab with bigger text, the same look as [Stat Index](https://github.com/MrFums/StatIndex).
 - **Price tag size on items**: make the price tag bigger or smaller.
 - **Show ₽ on tags** (off by default): rouble prices on items get the sign, `12k ₽`.
 - **Exact prices on tags** (off by default): the full price on items, `12 345`, instead of `12k`.
+- **Price per slot on tags** (off by default): the price on items is per slot they take up, so a 20k item that takes 4 slots shows `5k`.
+- **Show in weapon modding** (on by default): untick to hide the price tags and colours on parts in the modding and weapon build screens.
+- **Show on trader stock** (on by default): untick to hide the price tags and colours on what traders sell, which also makes opening a trader lighter. Your own items keep theirs.
+- **Toggle price tags**: a key to hide the prices on items and bring them back. No key is set by default.
 - **Display currency**: show every price in roubles (the default), dollars or euros, at the traders' exchange rate. Colours still go by roubles.
 - **Include Fence**, and how often flea prices are asked for again.
 
@@ -55,14 +60,17 @@ Colour items by how much they're worth. Off by default: tick **Colours** to turn
 - **Colour item backgrounds** (on by default), with a strength slider.
 - **Colour item names**: on the item, in the hover tooltip, or both (the default).
 - **Colour prices**: the price text, a coloured background on the price tag, or both.
-- **Unsellable colour**: items that can't be sold.
+- **Unsellable colour**: items that can't be sold. Things no trader buys and the flea won't take, like secure containers, get no price at all.
 - **Highlight flea-banned items** (on by default): items the flea has banned get their own background colour, red by default. On whenever Colours is on, and can be turned off on its own. With Colour item names on, the name uses this colour too.
 - **Colour stacks by type**, **Colour mags as fully loaded**, **Colour money as full stack** and **Colour banned ammo by flea price** keep colours steady as things get used up. Ammo is coloured by what 100 rounds are worth, so it spreads across the tiers.
 
 ## Other mods
-- **Choo² Trader Modding**: its price tags sit on the same items. Turn off its "Show price tags on items" and "Show flea price tags", or turn off Price Index's **Price on items**.
+- **Choo² Trader Modding**: its price tags sit on the same items. Turn off its "Show price tags on items" and "Show flea price tags", or untick Price Index's **Show in weapon modding**.
 - **Show Me The Money**: both add prices to the hover tooltip, so you'll see two sets. Turn off its trader and flea prices, or Price Index's **Hover tooltip**. Its quicksell part works fine alongside.
 - **Other mods that show prices on items or in tooltips** will do the same. Turn off the same feature in one of the 2 mods.
+
+## Building
+Put your SPT 5.0 folder in `spt-path.txt` and your SPT 4.1 folder in `spt41-path.txt`, then run `build.ps1`. It builds both, zips them into `dist\5.0` and `dist\4.1` and installs each one. Add `-Spt 5.0` or `-Spt 4.1` for just one, and `-NoInstall` to leave your game folders alone.
 
 ## Reporting issues
 Please report issues in my Discord thread on the SPT server [here](https://discord.com/channels/875684761291599922/1562201063535415536), in this mods issue section, or on [GitHub issues](https://github.com/MrFums/PriceIndex/issues).

@@ -67,7 +67,7 @@ namespace PriceIndex
             GUILayout.BeginHorizontal();
 
             Color previous = GUI.backgroundColor;
-            GUI.backgroundColor = Il2Cpp.ToColor(colour);
+            GUI.backgroundColor = Interop.ToColor(colour);
             if (GUILayout.Button(GUIContent.none, Swatch, GUILayout.Width(70), GUILayout.Height(18)))
             {
                 if (!Open.Remove(entry))
@@ -101,7 +101,7 @@ namespace PriceIndex
                 if (r != colour.r || g != colour.g || b != colour.b)
                 {
                     Typed.Remove(entry);
-                    entry.Value = Hex.Of(Il2Cpp.Rgba(r, g, b, 0xff));
+                    entry.Value = Hex.Of(Interop.Rgba(r, g, b, 0xff));
                 }
             }
 

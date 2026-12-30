@@ -4,8 +4,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Comfort.Common;
 using EFT;
@@ -13,6 +11,11 @@ using EFT.InventoryLogic;
 using EFT.Trading;
 using EFT.UI.Ragfair;
 using UnityEngine;
+#if SPT5
+using SPTushonka.Common.Http;
+#else
+using SPT.Common.Http;
+#endif
 
 namespace PriceIndex
 {
@@ -30,15 +33,6 @@ namespace PriceIndex
         public const string Dollar = "5696686a4bdc2da3298b456a";
         public const string Euro = "569668774bdc2da2298b4568";
 
-        public static MongoID Id(string currency)
-        {
-            if (currency == Dollar)
-                return CurrencyUtil.DOLLAR_ID;
-            if (currency == Euro)
-                return CurrencyUtil.EURO_ID;
-            return CurrencyUtil.ROUBLE_ID;
-        }
-
         private static readonly Dictionary<string, bool> Known = new Dictionary<string, bool>();
 
         public static bool IsMoney(Item item)
@@ -48,7 +42,7 @@ namespace PriceIndex
                 return false;
             if (!Known.TryGetValue(tpl, out bool money))
             {
-                money = CurrencyUtil.TryGetCurrencyType(new Il2CppSystem.Nullable<MongoID>(item.TemplateId), out _);
+                money = Interop.IsCurrency(item);
                 Known[tpl] = money;
             }
 
@@ -67,15 +61,19 @@ namespace PriceIndex
     internal static class Prices
     {
         private const string FenceId = "579dc571d53a0658a154fbec";
+        private const string ModsRoute = "/launcher/v2/mods";
+        private const string BetterFleaGuid = "com.fums.betterflea";
         private const string FleaRoute = "/betterflea/item-price";
         private const string BatchRoute = "/betterflea/item-prices";
         private const string ClientDataRoute = "/betterflea/client-data";
         private const string MarketRoute = "/client/ragfair/itemMarketPrice";
         private const string MarketKey = "market:";
-        private const float MarketKeepSeconds = 1800f;
+        private const float NoPriceKeepSeconds = 1800f;
+        private const float TraderCheckSeconds = 1f;
+        private const float RaidCheckSeconds = 0.25f;
         private const int MarketTimeout = 30000;
         private const float SaveEvery = 10f;
-        private const string CacheName = "PriceIndex-flea.json";
+        private const string CacheName = "PriceIndex-flea-averages.json";
         private const int MostCached = 4000;
         private const int MostPerBatch = 250;
         private const double PreloadBudget = 2d;
@@ -127,7 +125,7 @@ namespace PriceIndex
             public Priority Tier;
             public bool Market;
 
-            private float Keep => Market ? Math.Max(MarketKeepSeconds, Plugin.RefreshSeconds.Value) : Plugin.RefreshSeconds.Value;
+            private float Keep => !Market ? Plugin.RefreshSeconds.Value : Known ? Plugin.AverageMinutes.Value * 60f : NoPriceKeepSeconds;
 
             public bool Stale => !Pending && Time.realtimeSinceStartup - FetchedAt > Keep;
 
@@ -183,6 +181,9 @@ namespace PriceIndex
         private static int _preloadNext;
         private static bool _preloaded;
         private static bool _wasInRaid;
+        private static bool _inRaid;
+        private static float _raidCheckAt;
+        private static float _tradersCheckAt;
         private static bool _cacheLoaded;
         private static bool _cacheDirty;
         private static float _saveAt;
@@ -268,13 +269,13 @@ namespace PriceIndex
                 int hash = 17;
                 hash = hash * 31 + (player?.Level ?? -1);
                 hash = hash * 31 + (player?.GetBan(EBanType.RagFair) != null ? 1 : 0);
-                hash = hash * 31 + Il2Cpp.Key(RagFair.Settings).GetHashCode();
+                hash = hash * 31 + Interop.Hash(RagFair.Settings);
                 hash = hash * 31 + (InRaid ? 1 : 0);
                 if (session?.Traders != null)
                 {
-                    foreach (Trader trader in Il2Cpp.Items(session.Traders))
+                    foreach (Trader trader in Interop.Items(session.Traders))
                     {
-                        hash = hash * 31 + Il2Cpp.Key(trader?._supplyData).GetHashCode();
+                        hash = hash * 31 + Interop.Hash(trader?._supplyData);
                         hash = hash * 31 + (trader?.Info != null && trader.Info.Available ? 1 : 0);
                         hash = hash * 31 + (trader?.Info?.LoyaltyLevel ?? 0);
                     }
@@ -307,10 +308,15 @@ namespace PriceIndex
 
         private static void LoadTraders()
         {
+            float now = Time.realtimeSinceStartup;
+            if (now < _tradersCheckAt)
+                return;
+            _tradersCheckAt = now + TraderCheckSeconds;
+
             var session = Session;
             if (session?.Traders == null)
                 return;
-            foreach (Trader trader in Il2Cpp.Items(session.Traders))
+            foreach (Trader trader in Interop.Items(session.Traders))
             {
                 if (trader?.Info != null && trader.Info.Available && trader._supplyData == null)
                     LoadSupplyData(session, trader, Redraw.OnPrice);
@@ -351,16 +357,43 @@ namespace PriceIndex
             SaveCache();
         }
 
-        public static bool InRaid => Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance.TryCast<HideoutGameWorld>() == null;
+        public static bool InRaid
+        {
+            get
+            {
+                float now = Time.realtimeSinceStartup;
+                if (now >= _raidCheckAt)
+                {
+                    _raidCheckAt = now + RaidCheckSeconds;
+                    _inRaid = InRaidNow();
+                }
+
+                return _inRaid;
+            }
+        }
+
+        private static bool InRaidNow()
+        {
+            if (!Singleton<GameWorld>.Instantiated)
+                return false;
+            GameWorld world = Singleton<GameWorld>.Instance;
+            if (world == null || world.TryCast<HideoutGameWorld>() != null || world.TryCast<NarrateGameWorld>() != null)
+                return false;
+
+            TarkovApplication app = Singleton<ClientApplication<IEftSession>>.Instance?.TryCast<TarkovApplication>();
+            return !Interop.IsMenuWorld(world, app);
+        }
 
         private static void Preload()
         {
-            LoadTraders();
             bool inRaid = InRaid;
+            if (!inRaid)
+                LoadTraders();
             if (inRaid != _wasInRaid)
             {
                 _wasInRaid = inRaid;
                 _preloaded = false;
+                Redraw.Changed();
                 PreloadItems.Clear();
             }
 
@@ -386,34 +419,41 @@ namespace PriceIndex
                         continue;
                     foreach (Item item in AllItems(root))
                     {
-                        if (InGrid(item) || Il2Cpp.Same(item.CurrentAddress?.Container?.ParentItem, equipment))
+                        if (InGrid(item) || Interop.Same(item.CurrentAddress?.Container?.ParentItem, equipment))
                             PreloadItems.Add(item);
                     }
                 }
             }
 
-            bool warm = _betterFlea == BetterFlea.Yes;
+            bool exact = _betterFlea == BetterFlea.Yes;
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            while (_preloadNext < PreloadItems.Count && watch.Elapsed.TotalMilliseconds < PreloadBudget)
+            while (exact && _preloadNext < PreloadItems.Count && watch.Elapsed.TotalMilliseconds < PreloadBudget)
             {
                 Item item = PreloadItems[_preloadNext++];
-                if (item.TryCast<Money>() != null || item.QuestItem)
+                if (item.TryCast<Money>() != null || item.QuestItem || Unsellable(item))
                     continue;
-                TryGetFlea(item, out _, out _, null, false, warm);
+                TryGetFlea(item, out _, out _, null, false, true);
                 Magazine mag = item.TryCast<Magazine>();
                 Item round = mag?.FirstRealAmmo();
                 if (round != null)
-                    TryGetFlea(round, out _, out _, null, false, warm);
+                    TryGetFlea(round, out _, out _, null, false, true);
             }
 
-            while (_preloadNext >= PreloadItems.Count && _fillNext < PreloadItems.Count && _inFlight == 0 && NextJob() == null
+            while ((!exact || _preloadNext >= PreloadItems.Count) && _fillNext < PreloadItems.Count && _inFlight == 0 && NextJob() == null
                    && watch.Elapsed.TotalMilliseconds < PreloadBudget)
             {
                 Item item = PreloadItems[_fillNext++];
                 if (item.TryCast<Money>() != null || item.QuestItem || item.Owner == null)
                     continue;
+                if (!exact && !AllItems(item).All(HasAverage))
+                    continue;
                 PriceInfo.ForIcon(item, IconPatches.FleaWanted, false);
             }
+        }
+
+        private static bool HasAverage(Item item)
+        {
+            return Currency.IsMoney(item) || Flea.TryGetValue(MarketKey + item.StringTemplateId, out Entry entry) && !entry.Pending && !entry.Stale;
         }
 
         private static bool FleaOff => !Plugin.ShowFlea.Value || RagFair.Settings != null && !RagFair.Settings.enabled;
@@ -444,7 +484,7 @@ namespace PriceIndex
                 if (first == null || !CanSend(first.Value.Tier == Priority.Warm))
                     return;
 
-                if (!_batch)
+                if (!_batch || first.Value.Entry.Market)
                 {
                     Jobs[(int)first.Value.Tier].Dequeue();
                     Send(first.Value);
@@ -455,7 +495,7 @@ namespace PriceIndex
                 bool warm = true;
                 foreach (Queue<Job> jobs in Jobs)
                 {
-                    while (jobs.Count > 0 && batch.Count < MostPerBatch)
+                    while (jobs.Count > 0 && batch.Count < MostPerBatch && !jobs.Peek().Entry.Market)
                     {
                         Job job = jobs.Dequeue();
                         if (!Valid(job))
@@ -599,6 +639,17 @@ namespace PriceIndex
                 _cacheDirty = true;
         }
 
+        private sealed class SavedPrices
+        {
+            public string Server { get; set; }
+            public Dictionary<string, double[]> Prices { get; set; }
+        }
+
+        private static double UnixNow()
+        {
+            return DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        }
+
         private static string CachePath => Path.Combine(BepInEx.Paths.CachePath, CacheName);
 
         private static void LoadCache()
@@ -610,16 +661,20 @@ namespace PriceIndex
             {
                 if (!File.Exists(CachePath))
                     return;
-                var saved = JsonSerializer.Deserialize<Dictionary<string, double>>(File.ReadAllText(CachePath));
-                if (saved == null)
+                var saved = Interop.ReadJson<SavedPrices>(File.ReadAllText(CachePath));
+                if (saved?.Prices == null || saved.Server != RequestHandler.Host)
                     return;
-                foreach (var pair in saved)
+                double now = UnixNow();
+                foreach (var pair in saved.Prices)
                 {
-                    if (pair.Value <= 0)
+                    if (pair.Value == null || pair.Value.Length != 2 || pair.Value[0] <= 0)
                         continue;
                     Entry entry = Cached(MarketKey + pair.Key, true);
-                    entry.Price = pair.Value;
+                    entry.Price = pair.Value[0];
                     entry.Known = true;
+                    double age = now - pair.Value[1];
+                    if (age >= 0)
+                        entry.FetchedAt = Time.realtimeSinceStartup - (float)age;
                 }
             }
             catch (Exception e)
@@ -637,14 +692,17 @@ namespace PriceIndex
             _saveAt = now + SaveEvery;
             try
             {
-                var saved = new Dictionary<string, double>();
+                var saved = new SavedPrices { Server = RequestHandler.Host, Prices = new Dictionary<string, double[]>() };
+                double unixNow = UnixNow();
                 foreach (var pair in Flea)
                 {
-                    if (pair.Value.Market && pair.Value.Known)
-                        saved[pair.Key.Substring(MarketKey.Length)] = pair.Value.Price;
+                    if (!pair.Value.Market || !pair.Value.Known)
+                        continue;
+                    double at = float.IsNegativeInfinity(pair.Value.FetchedAt) ? 0 : Math.Floor(unixNow - (now - pair.Value.FetchedAt));
+                    saved.Prices[pair.Key.Substring(MarketKey.Length)] = new[] { pair.Value.Price, at };
                 }
                 Directory.CreateDirectory(BepInEx.Paths.CachePath);
-                File.WriteAllText(CachePath, JsonSerializer.Serialize(saved));
+                File.WriteAllText(CachePath, Interop.WriteJson(saved));
             }
             catch (Exception e)
             {
@@ -690,6 +748,9 @@ namespace PriceIndex
             {
                 try
                 {
+                    if (await BetterFleaNotListed())
+                        throw new Exception("it isn't in the server's mod list");
+
                     await Post("[]");
                     try
                     {
@@ -702,14 +763,14 @@ namespace PriceIndex
                     }
 
                     _betterFlea = BetterFlea.Yes;
-                    Plugin.Log.LogInfo(_batch
+                    Plugin.Log.LogDebug(_batch
                         ? "Better Flea found on the server, flea prices are its own and are asked for many at a time."
                         : "Better Flea found on the server, flea prices are its own. Update Better Flea to ask for many at a time.");
                 }
                 catch (Exception e)
                 {
                     _betterFlea = BetterFlea.No;
-                    Plugin.Log.LogInfo($"No Better Flea prices on this server ({e.Message}). Using the flea prices the game already has.");
+                    Plugin.Log.LogDebug($"No Better Flea prices on this server ({e.Message}). Using the flea prices the game already has.");
                 }
 
                 Generation++;
@@ -719,21 +780,49 @@ namespace PriceIndex
             }
         }
 
-        private static readonly JsonSerializerOptions Reading = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        private sealed class ModsAnswer
+        {
+            public Dictionary<string, ModEntry> Response { get; set; }
+        }
 
-        private static readonly JsonSerializerOptions Writing = new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+        private sealed class ModEntry
+        {
+            public string ModGuid { get; set; }
+        }
+
+        private static async Task<bool> BetterFleaNotListed()
+        {
+            try
+            {
+                var answer = Interop.ReadJson<ModsAnswer>(await Wire.Get(ModsRoute));
+                if (answer?.Response == null)
+                    return false;
+
+                foreach (ModEntry mod in answer.Response.Values)
+                {
+                    if (string.IsNullOrEmpty(mod?.ModGuid) || string.Equals(mod.ModGuid, BetterFleaGuid, StringComparison.OrdinalIgnoreCase))
+                        return false;
+                }
+
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
 
         private static async Task<double> Post(string body)
         {
-            var answer = JsonSerializer.Deserialize<FleaAnswer>(await Wire.Post(FleaRoute, body), Reading)
+            var answer = Interop.ReadJson<FleaAnswer>(await Wire.PostToMod(FleaRoute, body))
                          ?? throw new Exception("the server sent nothing back");
             return answer.Price;
         }
 
         private static async Task<double> MarketAverage(string tpl)
         {
-            string json = JsonSerializer.Serialize(new { templateId = tpl });
-            var answer = JsonSerializer.Deserialize<MarketAnswer>(await Wire.Post(MarketRoute, json, MarketTimeout), Reading);
+            string json = Interop.WriteJson(new { templateId = tpl });
+            var answer = Interop.ReadJson<MarketAnswer>(await Wire.PostToGame(MarketRoute, json, MarketTimeout));
             if (answer == null || answer.Err != 0 || answer.Data == null)
                 throw new Exception("the server sent no price back");
             return answer.Data.Avg ?? 0;
@@ -741,7 +830,7 @@ namespace PriceIndex
 
         private static async Task<List<double>> PostBatch(IEnumerable<string> bodies)
         {
-            var answer = JsonSerializer.Deserialize<BatchAnswer>(await Wire.Post(BatchRoute, "[" + string.Join(",", bodies) + "]"), Reading);
+            var answer = Interop.ReadJson<BatchAnswer>(await Wire.PostToMod(BatchRoute, "[" + string.Join(",", bodies) + "]"));
             return answer?.Prices ?? throw new Exception("the server sent no prices back");
         }
 
@@ -754,6 +843,54 @@ namespace PriceIndex
             return !item.Template.CanSellOnRagfair;
         }
 
+        private static readonly Dictionary<string, bool> UnsellableItems = new Dictionary<string, bool>();
+        private static int _unsellableWorld;
+        private static int _unsellableGeneration = -1;
+
+        public static bool Unsellable(Item item)
+        {
+            if (item?.Template == null || item.Template.CanSellOnRagfair && !IsFleaBanned(item))
+                return false;
+
+            if (_unsellableWorld != World || _unsellableGeneration != Generation)
+            {
+                UnsellableItems.Clear();
+                _unsellableWorld = World;
+                _unsellableGeneration = Generation;
+            }
+
+            string tpl = item.StringTemplateId;
+            if (!UnsellableItems.TryGetValue(tpl, out bool unsellable))
+                UnsellableItems[tpl] = unsellable = !AnyTraderBuys(item);
+            return unsellable;
+        }
+
+        private static bool AnyTraderBuys(Item item)
+        {
+            var traders = Session?.Traders;
+            if (traders == null)
+                return true;
+
+            bool asked = false;
+            foreach (Trader trader in Interop.Items(traders))
+            {
+                if (trader?.Info?.Settings == null)
+                    continue;
+                try
+                {
+                    if (trader.Info.CanBuyItem(item.Template))
+                        return true;
+                    asked = true;
+                }
+                catch (Exception)
+                {
+                    continue;
+                }
+            }
+
+            return !asked;
+        }
+
         private static async void FetchBans()
         {
             if (_bannedFetching)
@@ -761,7 +898,7 @@ namespace PriceIndex
             _bannedFetching = true;
             try
             {
-                var answer = JsonSerializer.Deserialize<BanAnswer>(await Wire.Get(ClientDataRoute), Reading);
+                var answer = Interop.ReadJson<BanAnswer>(await Wire.Get(ClientDataRoute));
                 if (answer?.FleaBanned != null)
                 {
                     var list = new HashSet<string>(answer.FleaBanned);
@@ -845,7 +982,7 @@ namespace PriceIndex
             int count = 0;
             foreach (Item part in AllItems(item))
             {
-                if (!Il2Cpp.Same(part, item) && !Attached(part, item))
+                if (!Interop.Same(part, item) && !Attached(part, item))
                     continue;
                 if (part.TryGetItemComponent(out ArmorComponent armor) && armor.Repairable.TemplateDurability <= 0)
                     continue;
@@ -893,28 +1030,28 @@ namespace PriceIndex
 
         private class MarketAnswer
         {
-            [JsonPropertyName("err")]
+            [JsonName("err")]
             public int Err { get; set; }
 
-            [JsonPropertyName("data")]
+            [JsonName("data")]
             public MarketPrices Data { get; set; }
         }
 
         private class MarketPrices
         {
-            [JsonPropertyName("avg")]
+            [JsonName("avg")]
             public double? Avg { get; set; }
         }
 
         private static string Serialize(Item root)
         {
-            var ids = new Dictionary<IntPtr, string>();
+            var ids = new Dictionary<Ref, string>();
             var order = new List<Item>();
             foreach (Item item in AllItems(root))
             {
-                if (Il2Cpp.Same(item, root) || Attached(item, root))
+                if (Interop.Same(item, root) || Attached(item, root))
                 {
-                    ids[item.Pointer] = (ids.Count + 1).ToString("x24");
+                    ids[Interop.Key(item)] = (ids.Count + 1).ToString("x24");
                     order.Add(item);
                 }
             }
@@ -922,25 +1059,25 @@ namespace PriceIndex
             var parts = new List<object>();
             foreach (Item item in order)
             {
-                bool isRoot = Il2Cpp.Same(item, root);
+                bool isRoot = Interop.Same(item, root);
                 ItemAddress address = item.CurrentAddress;
                 var upd = Upd(item, !isRoot);
                 parts.Add(new Dictionary<string, object>
                 {
-                    ["_id"] = ids[item.Pointer],
+                    ["_id"] = ids[Interop.Key(item)],
                     ["_tpl"] = item.StringTemplateId,
-                    ["parentId"] = isRoot ? null : ids[address.Container.ParentItem.Pointer],
+                    ["parentId"] = isRoot ? null : ids[Interop.Key(address.Container.ParentItem)],
                     ["slotId"] = isRoot ? null : address.Container.ID,
                     ["upd"] = upd.Count > 0 ? upd : null
                 });
             }
 
-            return JsonSerializer.Serialize(parts, Writing);
+            return Interop.WriteJson(parts, nulls: false);
         }
 
         public static IEnumerable<Item> AllItems(Item root)
         {
-            return Il2Cpp.Items(root.GetAllItems());
+            return Interop.Items(root.GetAllItems());
         }
 
         public static bool InGrid(Item item)
@@ -950,7 +1087,7 @@ namespace PriceIndex
 
         public static bool Attached(Item item, Item root)
         {
-            while (!Il2Cpp.Same(item, root))
+            while (!Interop.Same(item, root))
             {
                 ItemAddress address = item.CurrentAddress;
                 if (address == null || address.TryCast<GridItemAddress>() != null)
@@ -1006,9 +1143,8 @@ namespace PriceIndex
                 try
                 {
                     ItemController controller = item.Owner?.TryCast<ItemController>();
-                    RagFair ragFair = Session?.RagFair;
-                    if (controller != null && ragFair != null)
-                        ragFair.CanBeSelectedAtRagfair(item, controller, out reason);
+                    if (controller != null)
+                        Interop.WhyNotOnFlea(Session?.RagFair, item, controller, out reason);
                 }
                 catch (Exception)
                 {
@@ -1047,7 +1183,7 @@ namespace PriceIndex
             if (session?.Traders == null)
                 return false;
 
-            foreach (Trader trader in Il2Cpp.Items(session.Traders))
+            foreach (Trader trader in Interop.Items(session.Traders))
             {
                 if (trader?.Info == null || !trader.Info.Available)
                     continue;
@@ -1061,32 +1197,16 @@ namespace PriceIndex
                     continue;
                 }
 
-                Il2CppSystem.Nullable<Trader.ItemPrice> price;
-                try
-                {
-                    price = trader.GetUserItemPrice(item);
-                }
-                catch (Exception e) when (e is OverflowException || e is Il2CppInterop.Runtime.Il2CppException)
-                {
-                    // The game sums a big stack or a full container in an Int32 and overflows. IL2CPP hands
-                    // that back wrapped as Il2CppException, so catching OverflowException alone missed it.
-                    continue;
-                }
-
-                if (price == null || !price.HasValue)
-                    continue;
-                Trader.ItemPrice offer = price.Value;
-                if (offer.CurrencyId == null || !offer.CurrencyId.HasValue)
+                if (!Interop.TryGetOffer(trader, item, out int amount, out string currency))
                     continue;
 
-                string currency = offer.CurrencyId.Value.ToString();
-                double roubles = offer.Amount * Rate(trader, currency);
+                double roubles = amount * Rate(trader, currency);
                 if (roubles > best.Roubles)
                 {
                     best = new TraderOffer
                     {
                         Trader = trader,
-                        Amount = offer.Amount,
+                        Amount = amount,
                         Currency = currency,
                         Roubles = roubles
                     };
@@ -1118,7 +1238,7 @@ namespace PriceIndex
             var traders = Session?.Traders;
             if (currency == null || traders == null)
                 return 0d;
-            foreach (Trader trader in Il2Cpp.Items(traders))
+            foreach (Trader trader in Interop.Items(traders))
             {
                 double rate = 0;
                 if (trader?._supplyData?.CurrencyCourses != null && trader._supplyData.CurrencyCourses.TryGetValue(currency, out rate) && rate > 0)
@@ -1203,7 +1323,7 @@ namespace PriceIndex
 
             try
             {
-                var result = await MainThread.Await(session.GetSupplyData(trader.Id));
+                var result = await Interop.Await(session.GetSupplyData(trader.Id));
                 if (result.Succeed && trader._supplyData == null)
                 {
                     trader._supplyData = result.Value;
@@ -1289,6 +1409,7 @@ namespace PriceIndex
         public bool Refreshing;
         public bool FleaLocked;
         public bool FleaBanned;
+        public bool Unsellable;
         public int Count = 1;
 
         public string FleaName = "Flea market";
@@ -1336,16 +1457,13 @@ namespace PriceIndex
 
         private sealed class Memo
         {
-            public Item Item;
             public PriceInfo Info;
             public bool Flea;
             public long Signature;
             public Prices.Stamp Stamp;
         }
 
-        private const int MostMemos = 4000;
-
-        private static readonly Dictionary<IntPtr, Memo> Memos = new Dictionary<IntPtr, Memo>();
+        private static readonly ItemTable<Memo> Memos = new ItemTable<Memo>();
 
         public static void Forget()
         {
@@ -1355,7 +1473,7 @@ namespace PriceIndex
         public static PriceInfo ForIcon(Item item, bool flea, bool warm)
         {
             long signature = Signature(item);
-            if (Memos.TryGetValue(item.Pointer, out Memo memo) && memo.Flea == flea && memo.Signature == signature && Prices.Fresh(memo.Stamp, warm))
+            if (Memos.TryGetValue(item, out Memo memo) && memo.Flea == flea && memo.Signature == signature && Prices.Fresh(memo.Stamp, warm))
                 return memo.Info;
 
             PriceInfo info;
@@ -1370,13 +1488,9 @@ namespace PriceIndex
                 stamp = Prices.Tracked();
             }
 
-            Memos.Remove(item.Pointer);
+            Memos.Remove(item);
             if (!info.Loading)
-            {
-                if (Memos.Count >= MostMemos)
-                    Memos.Clear();
-                Memos[item.Pointer] = new Memo { Item = item, Info = info, Flea = flea, Signature = signature, Stamp = stamp };
-            }
+                Memos.Add(item, new Memo { Info = info, Flea = flea, Signature = signature, Stamp = stamp });
             return info;
         }
 
@@ -1389,9 +1503,15 @@ namespace PriceIndex
                 hash = Mix(hash, root.StackObjectsCount);
                 hash = Mix(hash, (int?)root.Owner?.OwnerType ?? -1);
                 hash = Mix(hash, root.SpawnedInSession ? 1 : 0);
+                if (Plugin.TagPerSlot.Value || Plugin.ColourPerSlot.Value)
+                {
+                    IntVec2 size = root.CalculateCellSize();
+                    hash = Mix(hash, size.X * size.Y);
+                }
+
                 foreach (Item part in Prices.AllItems(root))
                 {
-                    if (!Il2Cpp.Same(part, root))
+                    if (!Interop.Same(part, root))
                     {
                         if (Prices.InGrid(part))
                         {
@@ -1441,14 +1561,15 @@ namespace PriceIndex
             int count = ShopStock(item) ? 1 : stack;
             IntVec2 size = item.CalculateCellSize();
             var info = new PriceInfo { Count = count, Slots = Math.Max(1, size.X * size.Y) };
-            bool hasContents = Prices.AllItems(item).Any(part => !Il2Cpp.Same(part, item) && Prices.InGrid(part));
+            bool hasContents = Prices.AllItems(item).Any(part => !Interop.Same(part, item) && Prices.InGrid(part));
 
+            info.Unsellable = Prices.Unsellable(item);
             string shown = Prices.Shown;
             var fleaTip = new StringBuilder();
             string block = Prices.FleaBlock(item);
             double each = 0;
             bool exact = false;
-            FleaState state = flea ? Prices.TryGetFlea(item, out each, out exact, onReady, urgent, warm) : FleaState.Unavailable;
+            FleaState state = flea && !info.Unsellable ? Prices.TryGetFlea(item, out each, out exact, onReady, urgent, warm) : FleaState.Unavailable;
             info.Refreshing = state == FleaState.Refreshing;
             switch (state)
             {
@@ -1584,7 +1705,7 @@ namespace PriceIndex
             foreach (Item part in Prices.AllItems(item))
             {
                 Magazine mag = part.TryCast<Magazine>();
-                if (mag == null || !Il2Cpp.Same(mag, item) && !Prices.Attached(mag, item))
+                if (mag == null || !Interop.Same(mag, item) && !Prices.Attached(mag, item))
                     continue;
                 int missing = mag.MaxCount - mag.Count;
                 Item round = mag.FirstRealAmmo();

@@ -204,14 +204,14 @@ namespace PriceIndex
         public static Color32 Panel(Color32 colour)
         {
             float strength = Plugin.ColourStrength.Value / 100f;
-            return Il2Cpp.Rgba((byte)(colour.r * strength), (byte)(colour.g * strength), (byte)(colour.b * strength), 0xff);
+            return Interop.Rgba((byte)(colour.r * strength), (byte)(colour.g * strength), (byte)(colour.b * strength), 0xff);
         }
 
         public static Color32 Backing(Color32 colour)
         {
             Color32 result = colour;
             for (int i = 0; i < 12 && Luminance(result) > 0.18f; i++)
-                result = Il2Cpp.Rgba((byte)(result.r * 0.88f), (byte)(result.g * 0.88f), (byte)(result.b * 0.88f), 0xff);
+                result = Interop.Rgba((byte)(result.r * 0.88f), (byte)(result.g * 0.88f), (byte)(result.b * 0.88f), 0xff);
             return result;
         }
 

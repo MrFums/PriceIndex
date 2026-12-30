@@ -1,0 +1,19 @@
+<Project>
+
+  <PropertyGroup>
+    <Spt Condition="'$(Spt)' == ''">5.0</Spt>
+    <SptIs5 Condition="'$(Spt)' == '5.0'">true</SptIs5>
+    <SptIs41 Condition="'$(Spt)' == '4.1'">true</SptIs41>
+
+    <BaseIntermediateOutputPath>$(MSBuildProjectDirectory)/obj/$(Spt)/</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>$(BaseIntermediateOutputPath)</MSBuildProjectExtensionsPath>
+    <OutputPath>$(MSBuildProjectDirectory)/bin/$(Spt)/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+
+    <SptPathFile Condition="'$(SptIs5)' == 'true'">$(MSBuildThisFileDirectory)spt-path.txt</SptPathFile>
+    <SptPathFile Condition="'$(SptIs41)' == 'true'">$(MSBuildThisFileDirectory)spt41-path.txt</SptPathFile>
+    <SPTPath Condition="'$(SPTPath)' == '' And Exists('$(SptPathFile)')">$([System.IO.File]::ReadAllText('$(SptPathFile)').Trim())</SPTPath>
+  </PropertyGroup>
+
+</Project>
